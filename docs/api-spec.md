@@ -361,18 +361,32 @@ B5 에서만 타이머를 띄우면 사용자는 이미 흘러간 시간을 모�
 ```json
 // 200
 {
-  "orderId": 88,
+  "sessionId": "pymt_sess-019f...",
   "orderToken": "ord_01JB...",
-  "pgParams": {
-    "sessionId": "pymt_sess-019f...",
-    "clientId": "client-...",
-    "orderName": "아크릴 스탠드 옵션 A",
-    "successUrl": "https://moeum.com/orders/ord_01JB...?p3=ok",
-    "failUrl":    "https://moeum.com/orders/ord_01JB...?p3=fail",
-    "payerId": "payer:01JB..."
-  }
+  "amount": 60000,
+  "clientId": "client-...",
+  "payerId": "payer:01JB..."
 }
 ```
+
+| 필드 | 뜻 |
+|---|---|
+| `sessionId` | point3 결제창 세션. SDK `requestPayment` 의 `orderId` 자리에 넣는다. **우리 `sessionToken`(`cs_xxx`) 과 다른 값이다** |
+| `orderToken` | 이 주문을 가리키는 우리 토큰. 복귀 주소와 승인 · 조회 · 2차금에 계속 쓴다 |
+| `amount` | 청구액(원). **표시용이다** — 검증은 서버가 DB 값으로 한다 |
+| `clientId` | point3 브라우저용 키. 공개돼도 되는 값이다 (서버 API 토큰과 별개) |
+| `payerId` | 저장된 결제자 식별값. SDK `customerKey` 로 넘긴다. 없으면 `null` — 그때는 `'ANONYMOUS'` |
+
+`successUrl` · `failUrl` 은 응답에 없다. **프론트가 `orderToken` 으로 만든다.**
+
+```
+successUrl = https://moeum.com/orders/{orderToken}?p3=ok
+failUrl    = https://moeum.com/orders/{orderToken}?p3=fail
+```
+
+⚠️ `orderName` 도 응답에 없다. point3 는 세션의 상품명과 일치하는 값을 요구하는데(point3-api 5절),
+서버는 세션을 만들 때 "대표 상품명 + 외 N건" 으로 만든다(`PaymentWriter.productNameOf`).
+프론트가 같은 문자열을 만들어야 한다 — 응답에 실을지는 확인 필요.
 
 **서버 동작**
 
@@ -393,9 +407,13 @@ B5 에서만 타이머를 띄우면 사용자는 이미 흘러간 시간을 모�
 - 🆕 결제하기가 동시에 두 번 오면 먼저 세션을 붙인 쪽만 남고 늦은 쪽은 `409 PAYMENT_IN_PROGRESS` 다 (D-077). 먼저 연 결제창을 그대로 쓰면 된다
 - 결제 페이지를 떠났다면 `GET /orders/{orderToken}` · `GET /me/orders/in-progress` 의 `sessionToken` 으로 부른다
 
-프론트는 `pgParams`로 SDK를 호출한다.
+프론트는 응답 값으로 SDK를 호출한다.
 
 ```js
+const { sessionId, orderToken, clientId, payerId } = res;
+const successUrl = `https://moeum.com/orders/${orderToken}?p3=ok`;
+const failUrl    = `https://moeum.com/orders/${orderToken}?p3=fail`;
+
 const widgets = Point3Payments(clientId).widgets({ customerKey: payerId ?? 'ANONYMOUS' });
 await widgets.setAmount({ currency: 'KRW', value: 1 });   // 호환용 고정값
 await widgets.requestPayment({ orderId: sessionId, orderName, successUrl, failUrl });
