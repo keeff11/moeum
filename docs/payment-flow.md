@@ -32,11 +32,11 @@
 | 10 | 백엔드 → point3 | 세션 생성 | **TX 밖** |
 | 11 | point3 → 백엔드 | `sessionId` | **TX 밖** |
 | 12 | 백엔드 → DB | `payment(FIRST)` 저장 + 묶음 `PAY_PENDING` | **TX2** |
-| 13 | 백엔드 → 프론트 | `sessionId` · successUrl · failUrl | |
-| 14 | 프론트 → point3 | `requestPayment()` | |
+| 13 | 백엔드 → 프론트 | `sessionId` · `orderToken` · `clientId` · `payerId` (successUrl · failUrl 은 주지 않는다) | |
+| 14 | 프론트 → point3 | `orderToken` 으로 successUrl · failUrl 을 만들어 `requestPayment()` 에 넘김 | |
 | 15 | 구매자 → point3 | 본인인증 · 결제 확정 | |
-| 16 | point3 → 프론트 | successUrl 이동 (`orderId`, `payerId`) | |
-| 17 | 프론트 → 백엔드 | 결과값 전달 | |
+| 16 | point3 → 프론트 | 프론트가 넘긴 successUrl 로 이동 (쿼리 `orderId` · `payerId` · `amount`) | |
+| 17 | 프론트 → 백엔드 | `POST /orders/{orderToken}/confirm` (`payerId`) | |
 | 18 | 백엔드 → DB | **검증 4종 + `CAPTURE_PENDING` 기록** | **TX3** |
 | 19 | 백엔드 → point3 | 승인 요청 | **TX 밖** |
 | 20 | point3 → 백엔드 | `captured` | **TX 밖** |
@@ -44,6 +44,10 @@
 | 22 | 백엔드 → DB | Outbox 적재 | **TX4** |
 | 23 | 백엔드 → 프론트 | 결과 응답 | |
 | 24 | 프론트 → 구매자 | 완료 화면 | |
+
+**successUrl 은 프론트가 만든다.** `https://moeum.com/orders/{orderToken}?p3=ok` (실패는 `?p3=fail`).
+point3 는 그 주소로 브라우저를 보내며 쿼리를 덧붙일 뿐이다 (api-spec 6절 · point3-api "successUrl 쿼리").
+쿼리의 `amount` 는 검증에 쓰지 않고, successUrl 에 왔다고 결제가 끝난 것도 아니다 — 17번 confirm 의 `captured` 로만 판정한다.
 
 ### 18번 검증 4종
 
