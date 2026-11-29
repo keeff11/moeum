@@ -429,7 +429,7 @@ successUrl 도달 후 **반드시 호출**해야 결제가 완료된다.
 
 ```json
 // Request
-{ "payerId": "payer:01JB..." }
+{ "sessionId": "pymt_sess-019f...", "payerId": "payer:01JB..." }
 
 // 200 — 확정 성공
 { "status": "PAID", "paidAmount": 32000 }
@@ -440,6 +440,11 @@ successUrl 도달 후 **반드시 호출**해야 결제가 완료된다.
 // 202 — 결과 불명 (타임아웃 · 5xx)
 { "status": "CONFIRMING" }
 ```
+
+| 필드 | 값 |
+|---|---|
+| `sessionId` | **필수.** successUrl 쿼리의 `orderId` 를 그대로 넣는다 (point3 는 `sessionId` 를 `orderId` 이름으로 돌려준다). 서버가 저장해 둔 값과 대조만 한다 — 비면 `400` |
+| `payerId` | successUrl 쿼리의 `payerId`. 없어도 된다. 받은 문자열을 그대로 넘긴다 — 접두사를 떼거나 대소문자를 바꾸면 다음 결제의 인증 생략이 동작하지 않는다 |
 
 **서버 동작**
 
