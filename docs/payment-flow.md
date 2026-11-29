@@ -36,7 +36,7 @@
 | 14 | 프론트 → point3 | `orderToken` 으로 successUrl · failUrl 을 만들어 `requestPayment()` 에 넘김 | |
 | 15 | 구매자 → point3 | 본인인증 · 결제 확정 | |
 | 16 | point3 → 프론트 | 프론트가 넘긴 successUrl 로 이동 (쿼리 `orderId` · `payerId` · `amount`) | |
-| 17 | 프론트 → 백엔드 | `POST /orders/{orderToken}/confirm` (`payerId`) | |
+| 17 | 프론트 → 백엔드 | `POST /orders/{orderToken}/confirm` (`sessionId` = 쿼리 `orderId` · `payerId`) | |
 | 18 | 백엔드 → DB | **검증 4종 + `CAPTURE_PENDING` 기록** | **TX3** |
 | 19 | 백엔드 → point3 | 승인 요청 | **TX 밖** |
 | 20 | point3 → 백엔드 | `captured` | **TX 밖** |
