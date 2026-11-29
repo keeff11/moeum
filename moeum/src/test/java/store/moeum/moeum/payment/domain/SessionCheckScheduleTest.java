@@ -19,14 +19,26 @@ class SessionCheckScheduleTest {
 	}
 
 	@Test
-	@DisplayName("간격은_1_2_4_8분으로_늘다가_10분에서_멈춘다")
+	@DisplayName("세션을_붙이고_30분까지는_30초_간격이고_그_뒤는_10분이다")
 	void 간격() {
-		assertThat(SessionCheckSchedule.interval(0)).isEqualTo(Duration.ofMinutes(1));
-		assertThat(SessionCheckSchedule.interval(1)).isEqualTo(Duration.ofMinutes(2));
-		assertThat(SessionCheckSchedule.interval(2)).isEqualTo(Duration.ofMinutes(4));
-		assertThat(SessionCheckSchedule.interval(3)).isEqualTo(Duration.ofMinutes(8));
-		assertThat(SessionCheckSchedule.interval(4)).isEqualTo(Duration.ofMinutes(10));
-		assertThat(SessionCheckSchedule.interval(100)).isEqualTo(Duration.ofMinutes(10));
+		assertThat(SessionCheckSchedule.interval(0)).isEqualTo(Duration.ofSeconds(30));
+		assertThat(SessionCheckSchedule.interval(1)).isEqualTo(Duration.ofSeconds(30));
+		assertThat(SessionCheckSchedule.interval(58)).isEqualTo(Duration.ofSeconds(30));
+		assertThat(SessionCheckSchedule.interval(59)).isEqualTo(Duration.ofMinutes(10));
+		assertThat(SessionCheckSchedule.interval(150)).isEqualTo(Duration.ofMinutes(10));
+	}
+
+	@Test
+	@DisplayName("30초_간격의_마지막_조회는_세션을_붙이고_정확히_30분_뒤다")
+	void 빠른_구간_길이() {
+		Duration at = SessionCheckSchedule.FIRST_DELAY;
+		int checks = 0;
+		while (SessionCheckSchedule.interval(checks).equals(Duration.ofSeconds(30))) {
+			at = at.plus(SessionCheckSchedule.interval(checks));
+			checks++;
+		}
+		assertThat(at).isEqualTo(Duration.ofMinutes(30));
+		assertThat(checks + 1).isEqualTo(60);
 	}
 
 	@Test

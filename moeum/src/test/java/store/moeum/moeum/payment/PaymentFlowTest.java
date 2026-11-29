@@ -1004,7 +1004,7 @@ class PaymentFlowTest extends IntegrationTest {
 	}
 
 	@Test
-	@DisplayName("구매자가_아직_확정하지_않았으면_아무것도_바꾸지_않고_간격을_늘려_다시_묻는다")
+	@DisplayName("구매자가_아직_확정하지_않았으면_아무것도_바꾸지_않고_30분까지는_30초마다_그_뒤는_10분마다_묻는다")
 	void 선제_조회_간격() {
 		startPayment();
 		stubGetSession("""
@@ -1015,7 +1015,7 @@ class PaymentFlowTest extends IntegrationTest {
 		assertThat(reconcileBatch.sessionCheckOnce()).isZero();
 		assertThat(sessionChecks()).isEqualTo(1);
 		assertThat(Duration.between(before, sessionCheckDueAt())).isBetween(
-				Duration.ofSeconds(55), Duration.ofSeconds(65));
+				Duration.ofSeconds(25), Duration.ofSeconds(35));
 
 		// 바로 다시 돌려도 차례가 아니다
 		assertThat(reconcileBatch.sessionCheckOnce()).isZero();
@@ -1026,7 +1026,16 @@ class PaymentFlowTest extends IntegrationTest {
 		reconcileBatch.sessionCheckOnce();
 		assertThat(sessionChecks()).isEqualTo(2);
 		assertThat(Duration.between(before, sessionCheckDueAt())).isBetween(
-				Duration.ofSeconds(115), Duration.ofSeconds(125));
+				Duration.ofSeconds(25), Duration.ofSeconds(35));
+
+		// 60번째 조회(세션을 붙이고 30분)부터는 10분 간격이다
+		jdbcTemplate.update("UPDATE payment SET session_checks = 59");
+		dueNow();
+		before = LocalDateTime.now(JpaAuditingConfig.KST);
+		reconcileBatch.sessionCheckOnce();
+		assertThat(sessionChecks()).isEqualTo(60);
+		assertThat(Duration.between(before, sessionCheckDueAt())).isBetween(
+				Duration.ofSeconds(595), Duration.ofSeconds(605));
 
 		assertThat(paymentStatus()).containsExactly("CREATED");
 		assertThat(holdStatus()).containsExactly("HELD");
