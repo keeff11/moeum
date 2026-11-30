@@ -215,6 +215,22 @@ public class Payment extends BaseTimeEntity {
 		return true;
 	}
 
+	/**
+	 * 결제창을 열고 마치지 않은 1차금을 끝낸다 (D-097). 만료 배치가 홀드를 회수할 때만 부른다.
+	 *
+	 * CREATED 일 때만 바꾼다. CAPTURE_PENDING 은 결과를 모르는 건이라 배치가 애초에 풀지 않고,
+	 * FAILED · CAPTURED 는 이미 끝난 결제라 그대로 둔다.
+	 *
+	 * @return 이번 호출로 바뀌었으면 true
+	 */
+	public boolean markExpired() {
+		if (status != PaymentStatus.CREATED) {
+			return false;
+		}
+		this.status = PaymentStatus.EXPIRED;
+		return true;
+	}
+
 	public boolean isFirst() {
 		return phase == PaymentPhase.FIRST;
 	}

@@ -246,7 +246,11 @@ public class HoldExpiryBatch {
 	private int releaseGroup(Long groupId, LocalDateTime now, Set<Long> cleared) {
 		// 남이 쥔 묶음은 기다리지 않는다. 결제를 확정하거나 이탈로 풀고 있다 — 끝나면 다음 회차에 다시 본다
 		OrderGroup group = orderGroupRepository.findByIdForUpdateSkipLocked(groupId).orElse(null);
-		if (group == null || mustKeep(groupId, cleared)) {
+		if (group == null) {
+			return 0;
+		}
+		List<Payment> payments = paymentRepository.findByOrderGroupIdIn(List.of(groupId));
+		if (mustKeep(groupId, payments, cleared)) {
 			return 0;
 		}
 		List<Long> orderIds = group.getOrders().stream().map(Order::getId).toList();
@@ -271,6 +275,9 @@ public class HoldExpiryBatch {
 		}
 		if (released > 0) {
 			group.expire();
+			// 결제창을 열고 마치지 않은 1차금도 같이 끝낸다 (D-097). 남겨 두면 CREATED 로 영영 남아
+			// 진행 중 결제 조회 · 만료 전 point3 조회가 묶음 상태까지 봐야 이 건을 거를 수 있다
+			payments.forEach(paymentWriter::expireAbandoned);
 		}
 		return released;
 	}
@@ -281,8 +288,8 @@ public class HoldExpiryBatch {
 	 *  - CAPTURE_PENDING : 승인 결과를 모른다. 재고를 남에게 넘기면 초과 판매가 된다
 	 *  - 세션이 붙은 CREATED 1차금 : 결제창까지 갔는데 이번 회차에 point3 로 확인하지 못했다 (D-063)
 	 */
-	private boolean mustKeep(Long groupId, Set<Long> cleared) {
-		for (Payment payment : paymentRepository.findByOrderGroupIdIn(List.of(groupId))) {
+	private boolean mustKeep(Long groupId, List<Payment> payments, Set<Long> cleared) {
+		for (Payment payment : payments) {
 			if (payment.getStatus() == PaymentStatus.CAPTURE_PENDING) {
 				return true;
 			}

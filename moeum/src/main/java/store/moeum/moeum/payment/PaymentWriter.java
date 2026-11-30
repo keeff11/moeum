@@ -316,6 +316,12 @@ public class PaymentWriter {
 			return Pending.inProgress(payment.getId(), group.getId());
 		}
 
+		// 홀드가 회수되며 끝난 결제다 (D-097). 아래 홀드 검사도 같은 답을 내지만, 상태로 먼저 끊어 두면
+		// markCapturePending 의 상태 가드(IllegalStateException → 500)까지 갈 일이 없다
+		if (payment.getStatus() == PaymentStatus.EXPIRED) {
+			throw new BusinessException(ErrorCode.HOLD_EXPIRED);
+		}
+
 		// ④ 홀드 유효성 — 돈이 나가기 전에 막는다. 만료된 재고로 결제를 받으면 초과 판매다.
 		// 2차금은 재고가 이미 확정돼 홀드 개념이 없다
 		if (phase == PaymentPhase.FIRST) {
@@ -441,6 +447,23 @@ public class PaymentWriter {
 	}
 
 	/**
+	 * 결제창을 열고 마치지 않은 1차금을 EXPIRED 로 끝낸다 (D-097).
+	 *
+	 * 만료 배치가 묶음을 잠그고 홀드를 회수한 <b>그 트랜잭션 안에서</b> 부른다. 묶음 EXPIRED 와 결제 EXPIRED 가
+	 * 따로 커밋되면 "묶음은 걷혔는데 결제는 진행 중" 인 틈이 생긴다. 그래서 새 트랜잭션을 열지 않는다.
+	 *
+	 * CREATED 가 아니면 아무것도 하지 않는다 — 2차금 · FAILED · CAPTURED 는 이 경로로 끝나지 않는다.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void expireAbandoned(Payment payment) {
+		if (!payment.isFirst() || !payment.markExpired()) {
+			return;
+		}
+		record(payment, PaymentStatus.CREATED, PaymentStatus.EXPIRED, "홀드 회수 — 구매자가 결제를 마치지 않음",
+				PaymentActor.BATCH);
+	}
+
+	/**
 	 * 복귀 페이지용 상태 조회. <b>부작용이 없다</b> (D-014).
 	 *
 	 * 프론트는 결과가 PENDING 인 동안 이 API 만 반복한다. 여기서 승인을 다시 부르거나
@@ -479,6 +502,8 @@ public class PaymentWriter {
 			case CREATED -> expired
 					? PaymentResultResponse.failed(orderToken, "주문 시간이 만료되었습니다. 다시 주문해 주세요.")
 					: PaymentResultResponse.awaitingPayment(orderToken);
+			// 홀드가 회수되며 같이 끝난 결제다 (D-097). 위 CREATED + 묶음 EXPIRED 와 같은 답을 준다
+			case EXPIRED -> PaymentResultResponse.failed(orderToken, "주문 시간이 만료되었습니다. 다시 주문해 주세요.");
 			case CAPTURE_PENDING -> PaymentResultResponse.pending(orderToken);
 		};
 

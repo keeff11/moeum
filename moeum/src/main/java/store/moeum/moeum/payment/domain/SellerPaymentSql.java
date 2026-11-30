@@ -60,8 +60,8 @@ public final class SellerPaymentSql {
 	/**
 	 * 노출 범위와 선택 필터. 칩 조건만 빠져 있다.
 	 *
-	 * <b>{@code CREATED} 결제와 만료된 묶음은 내역이 아니다.</b> 결제창에 들어가지도 않은
-	 * 세션이라 30분 뒤 사라진다 — 셀러 주문 목록이 같은 것을 빼는 이유와 같다 (D-033).
+	 * <b>{@code CREATED} · {@code EXPIRED} 결제와 만료된 묶음은 내역이 아니다.</b> 결제창에 들어가지도 않았거나
+	 * 마치지 않은 세션이라 30분 뒤 사라진다 — 셀러 주문 목록이 같은 것을 빼는 이유와 같다 (D-033 · D-097).
 	 *
 	 * 검색어는 G6 와 같은 네 곳을 본다 — 주문번호 · 수령인 · 판매 제목 · 상품명.
 	 * 화면의 안내는 '결제 번호 검색' 과 '상품 이름 검색' 두 가지인데, 어느 쪽을 쳐도
@@ -71,7 +71,7 @@ public final class SellerPaymentSql {
 			  FROM payment p
 			  JOIN order_group g ON g.id = p.order_group_id
 			 WHERE g.seller_id = :sellerId
-			   AND p.status <> 'CREATED'
+			   AND p.status NOT IN ('CREATED', 'EXPIRED')
 			   AND g.status <> 'EXPIRED'
 			   AND (:saleFormId IS NULL
 			        OR EXISTS (SELECT 1 FROM orders o

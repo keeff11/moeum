@@ -34,6 +34,7 @@ final class PaymentSummary {
 			case CAPTURE_PENDING -> "1차금 확인 중";
 			case FAILED -> "1차금 실패";
 			case CREATED -> "1차금 결제 전";
+			case EXPIRED -> "1차금 만료";
 		};
 	}
 
@@ -49,7 +50,8 @@ final class PaymentSummary {
 			case CAPTURED -> "2차금 완료";
 			case CAPTURE_PENDING -> "2차금 확인 중";
 			case FAILED -> "2차금 실패";
-			case CREATED -> "2차금 미납";
+			// 2차금은 홀드가 없어 EXPIRED 로 끝나지 않는다(D-097). 오더라도 받을 돈이 남은 것이다
+			case CREATED, EXPIRED -> "2차금 미납";
 		};
 	}
 
