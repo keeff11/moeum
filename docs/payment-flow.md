@@ -291,7 +291,7 @@ SELECT * FROM order_group WHERE id = :id FOR UPDATE SKIP LOCKED;   -- 남이 쥐
 SELECT * FROM stock_hold
  WHERE order_id IN (:orderIds) AND status = 'HELD' AND expires_at < :now
  ORDER BY sale_form_id, id FOR UPDATE;
--- 판매 폼 · 옵션 held 를 되돌리고 커밋
+-- 판매 폼 · 옵션 held 를 되돌리고, 묶음 EXPIRED · CREATED 1차금 EXPIRED (D-097) 로 바꾼 뒤 커밋
 ```
 
 ---

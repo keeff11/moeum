@@ -101,7 +101,8 @@ CREATED → PAID → ARRIVED → SHIPPED
 
 ```
 CREATED → CAPTURE_PENDING → CAPTURED
-                          → FAILED
+        │                 → FAILED
+        └──▶ EXPIRED (1차금만 · 결제창을 열고 마치지 않은 채 홀드가 회수됐다, D-097)
 ```
 
 **`CAPTURE_PENDING`은 point3에 없는 우리만의 상태다.** 승인 API 호출 직전에 커밋한다.
