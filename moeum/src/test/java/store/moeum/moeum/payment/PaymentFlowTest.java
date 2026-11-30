@@ -56,6 +56,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -1397,7 +1398,7 @@ class PaymentFlowTest extends IntegrationTest {
 	 * 바꾸면 A 의 confirm 이 SESSION_MISMATCH 로 거절돼 구매자가 결제를 끝내고 실패를 본다.
 	 */
 	@Test
-	@DisplayName("이전_세션을_구매자가_확정했으면_새_세션을_만들지_않고_이전_세션으로_승인된다")
+	@DisplayName("이전_세션을_구매자가_확정했으면_새_세션으로_바꾸지_않고_이전_세션으로_승인된다")
 	void 확정된_세션은_바꾸지_않는다() {
 		String orderToken = startPayment();
 		stubGetSession("""
@@ -1408,7 +1409,8 @@ class PaymentFlowTest extends IntegrationTest {
 				.isInstanceOf(BusinessException.class)
 				.extracting(e -> ((BusinessException) e).errorCode())
 				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
-		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		// 조회는 새 세션을 만든 뒤에 한다. 만든 세션은 결제창을 연 적 없이 버려진다
+		POINT3.verify(2, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
 		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
 
 		// 앞 창의 confirm 이 늦게 닿아도 그대로 승인된다
@@ -1443,8 +1445,43 @@ class PaymentFlowTest extends IntegrationTest {
 				.isInstanceOf(BusinessException.class)
 				.extracting(e -> ((BusinessException) e).errorCode())
 				.isEqualTo(ErrorCode.TEMPORARY_ERROR);
-		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		POINT3.verify(2, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
 		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
+	}
+
+	/**
+	 * 탭 B 가 새 세션을 만드는 사이(point3 호출 수백 ms) 앞 창에서 확정한 경우.
+	 * 조회를 만들기 전에 하면 initiated 를 보고 바꿔 버린다. 붙이기 바로 앞에서 봐야 막힌다.
+	 */
+	@Test
+	@DisplayName("새_세션을_만드는_사이_앞_창이_확정했으면_새_세션으로_바꾸지_않는다")
+	void 세션_생성_중_앞_창_확정() {
+		String orderToken = startPayment();
+		POINT3.stubFor(post(urlPathEqualTo("/payment/v3/session"))
+				.inScenario("탭B").whenScenarioStateIs(STARTED).willSetStateTo("A확정")
+				.willReturn(json(200, """
+						{"id":"%s","status":"created","amount":99000,
+						 "supplyAmount":90000,"vat":9000,"taxFreeAmount":0,"currency":"KRW"}
+						""".formatted(SESSION_ID_2))));
+		POINT3.stubFor(get(urlPathEqualTo("/payment/v3/session/" + SESSION_ID))
+				.inScenario("탭B").whenScenarioStateIs(STARTED)
+				.willReturn(json(200, """
+						{"id":"%s","status":"initiated"}""".formatted(SESSION_ID))));
+		POINT3.stubFor(get(urlPathEqualTo("/payment/v3/session/" + SESSION_ID))
+				.inScenario("탭B").whenScenarioStateIs("A확정")
+				.willReturn(json(200, """
+						{"id":"%s","status":"committed"}""".formatted(SESSION_ID))));
+
+		assertThatThrownBy(() -> paymentService.pay(buyer(), sessionToken))
+				.isInstanceOf(BusinessException.class)
+				.extracting(e -> ((BusinessException) e).errorCode())
+				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
+		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
+
+		stubCapture(200, """
+				{"id":"%s","status":"captured"}""".formatted(SESSION_ID));
+		PaymentResultResponse result = paymentService.confirm(buyer(), orderToken, SESSION_ID, null);
+		assertThat(result.status()).isEqualTo(PaymentResultResponse.Status.PAID);
 	}
 
 	@Test
