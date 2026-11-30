@@ -234,7 +234,7 @@ const timer = setInterval(async () => {
 
 | 배치 | 주기 | 대상 | 하는 일 |
 |---|---|---|---|
-| **승인 대사** | 30초 | `payment.status = CAPTURE_PENDING`, `updated_at` 30초 경과 | point3 조회 후 확정. 승인 마감 임박 건 우선 |
+| **승인 대사** | 10초 | `payment.status = CAPTURE_PENDING`, `updated_at` 20초 경과 (D-098) | point3 조회 후 확정. 오래 안 본 건 우선 (D-074) |
 | **선제 조회** (대사 배치 안) | 30초 | `payment.status = CREATED`, 세션 있음, `session_check_due_at` 도래, 묶음 `PAY_PENDING` · `SECOND_PENDING` | 구매자 확정이면 `CAPTURE_PENDING` 으로 올리고 같은 회차에 승인 (D-091) |
 | **홀드 만료** | 1분 | 만료된 `stock_hold`, **`CAPTURE_PENDING` 묶음 제외** | 재고 회수 |
 | **Outbox 릴레이** | 1초 | `outbox.status = PENDING` | 알림톡 발송, 실패 시 백오프 |
