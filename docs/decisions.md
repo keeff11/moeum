@@ -4659,3 +4659,51 @@ point3 는 우리가 승인을 불러야 출금하므로 돈은 안 나간다. �
 
 테스트: `PaymentFlowTest` — 확정된 세션은 바꾸지 않고 늦은 confirm 이 승인된다 · `initiated` 면 바꾼다 · 조회 503 이면 503 으로 답하고 안 바꾼다 ·
 404 면 바꾼다 · 새 세션을 만드는 사이 앞 창이 확정하면(WireMock 시나리오) 바꾸지 않는다. `SecondPaymentTest` — 2차금도 확정된 세션은 바꾸지 않는다.
+
+---
+
+## D-095. 만료 · 마감 판정은 DB 의 NOW(6) 가 아니라 앱 시각을 파라미터로 넘긴다
+
+**결정:** 시각을 비교하는 운영 쿼리 다섯 개가 `NOW(6)` 대신 앱에서 잰 `LocalDateTime.now(KST)` 를 `:now` 로 받는다.
+
+| 쿼리 | 부르는 곳 |
+|---|---|
+| `StockHoldRepository.findExpiredForUpdate` — 만료 홀드 회수 | `HoldExpiryBatch` |
+| `PaymentRepository.findExpiredWithSession` — 만료 전 point3 조회 대상 | `HoldExpiryBatch` |
+| `SaleFormRepository.hold` — 재고 확보의 마감 조건 | `StockLedger.acquire` |
+| `SaleFormRepository.closeExpired` · `findExpiredSellingIds` — 공구 마감 | `SaleFormCloseBatch` |
+
+개발 콘솔(`dev/console`)의 진단 쿼리는 그대로 둔다. 판정이 아니라 사람이 보는 숫자다.
+
+### 문제 — 쓰는 시계와 비교하는 시계가 달랐다
+
+`expires_at` · `closes_at` 은 앱이 `LocalDateTime.now(KST)` 로 재서 Hibernate 로 쓴다. 결제할 때의 만료 검증(`requireHoldsAlive`)도 앱 시계다.
+그런데 만료 배치와 재고 확보는 DB 의 `NOW(6)` 와 비교했다.
+
+D-028 에서 본 대로 `hibernate.jdbc.time_zone: Asia/Seoul` 은 저장할 때 **JVM 기본 타임존 → KST** 로 바꾼다. JVM 이 UTC 면 저장값에 9시간이 붙는다.
+그 값을 Hibernate 로 다시 읽으면 되돌려져서 앱은 모르고, `NOW(6)` 와 비교하는 쿼리만 9시간 어긋난다.
+
+- 만료 홀드가 9시간 동안 안 풀린다 — 결제 검증은 만료로 막는데 재고는 묶여 있다
+- **마감된 공구에 9시간 동안 주문이 들어간다** — 재고 확보 조건이 `closes_at > NOW(6)` 였다
+- 반대로 어긋나면 홀드가 일찍 풀린다. 확정이 홀드 행을 잠그고 다시 보므로 초과 판매는 없고 결제 실패로 끝난다
+
+운영은 앱 TZ · `-Duser.timezone` · MySQL `--default-time-zone` · JDBC `connectionTimeZone` 이 전부 KST 라 지금은 안 터진다.
+안전이 네 설정이 맞아 있는 데 달려 있었다. RDS(기본 UTC)로 옮기거나 베이스 이미지에서 TZ 가 빠지면 바로 어긋난다. D-028 의 교훈("NOW() 와 Hibernate 가 쓴 컬럼을 섞어 비교하지 않는다")을 운영 코드가 지키지 않고 있었다.
+
+### 왜 파라미터면 맞나
+
+`:now` 도 Hibernate 가 바인딩하므로 저장할 때와 **같은 변환**을 탄다. JVM 이 UTC 면 저장값과 `:now` 에 똑같이 9시간이 붙어 비교 결과가 같다.
+시계도 하나다 — 쓰는 쪽 · 결제 검증 · 배치가 모두 앱 시계를 본다.
+
+### 같은 기준 시각을 나눠 쓴다
+
+- 만료 배치는 회차 시작에 `now` 를 한 번 재서 point3 조회 대상과 회수 대상에 같이 넘긴다. 조회 뒤에 만료된 홀드는 이번 회차 회수 대상에도 안 든다
+- 마감 배치는 대상 id 조회와 벌크 UPDATE 에 같은 `now` 를 넘긴다. 문장마다 `NOW` 를 다시 재면 그 사이에 마감 시각이 지난 폼이 UPDATE 에는 들고 알림 대상에서는 빠진다(D-050 의 "두 쿼리 조건이 같아야 한다")
+
+### 받아들인 것
+
+- **인스턴스마다 시계가 조금 다를 수 있다.** DB 시계는 하나였다. NTP 수준(ms)의 차이고, 그 경계는 홀드 행 잠금이 판정한다(D-063 의 늦은 confirm 과 같은 기준)
+- **인덱스는 그대로 탄다.** 상수가 파라미터로 바뀔 뿐 `(status, expires_at)` 범위 조건이다
+
+테스트: `ClockMismatchTest` — 테스트 안에서 JVM 기본 타임존을 UTC 로 바꾸고 시각을 Hibernate 경로로 써서 재현한다. 앱 시계로 만료된 홀드를 배치가 바로 회수한다 ·
+만료 전 홀드는 두고 간다(반대 방향 확인) · 마감 시각이 지난 폼에는 재고를 잡지 않고 마감 배치가 닫는다. 고치기 전 코드에서는 첫째 · 셋째가 실패한다.

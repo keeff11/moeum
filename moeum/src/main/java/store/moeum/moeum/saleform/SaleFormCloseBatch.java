@@ -8,11 +8,13 @@ import org.springframework.transaction.annotation.Transactional;
 import store.moeum.moeum.order.domain.Order;
 import store.moeum.moeum.order.domain.OrderGroup;
 import store.moeum.moeum.order.domain.OrderRepository;
+import store.moeum.moeum.global.jpa.JpaAuditingConfig;
 import store.moeum.moeum.outbox.OutboxRecorder;
 import store.moeum.moeum.outbox.domain.OutboxAggregate;
 import store.moeum.moeum.outbox.domain.OutboxEventType;
 import store.moeum.moeum.saleform.domain.SaleFormRepository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -60,10 +62,12 @@ public class SaleFormCloseBatch {
 	@Transactional
 	public int closeOnce() {
 		// UPDATE 전에 대상을 집는다. 벌크 UPDATE 는 어느 폼이 마감됐는지 알려주지 않고,
-		// 마감 알림(알림톡 4번)을 보내려면 대상을 알아야 한다 (D-050)
-		List<Long> expiring = saleFormRepository.findExpiredSellingIds();
+		// 마감 알림(알림톡 4번)을 보내려면 대상을 알아야 한다 (D-050).
+		// 두 쿼리에 같은 시각을 넘긴다 — 문장마다 NOW 를 다시 재면 그 사이에 마감된 폼이 알림에서 빠진다 (D-095)
+		LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST);
+		List<Long> expiring = saleFormRepository.findExpiredSellingIds(now);
 
-		int closed = saleFormRepository.closeExpired();
+		int closed = saleFormRepository.closeExpired(now);
 		if (closed == 0) {
 			return 0;
 		}
