@@ -683,8 +683,29 @@ class PaymentFlowTest extends IntegrationTest {
 		assertThat(holdExpiryBatch.expireOnce()).isEqualTo(1);
 		assertThat(held()).isZero();
 		assertThat(holdStatus()).containsExactly("RELEASED");
-		assertThat(paymentStatus()).containsExactly("CREATED");
+		// 결제도 같이 끝난다 (D-097). CREATED 로 남기면 진행 중인 결제처럼 보인다
+		assertThat(paymentStatus()).containsExactly("EXPIRED");
+		assertThat(jdbcTemplate.queryForList(
+				"SELECT CONCAT(from_status, '>', to_status, ':', actor) FROM payment_event ORDER BY id DESC LIMIT 1",
+				String.class)).containsExactly("CREATED>EXPIRED:BATCH");
 		POINT3.verify(0, postRequestedFor(urlPathEqualTo("/capture/v2/" + SESSION_ID)));
+
+		// 다음 회차에는 묻지도 않는다 — EXPIRED 는 만료 전 조회 대상(CREATED)에서 빠진다
+		POINT3.resetRequests();
+		assertThat(holdExpiryBatch.expireOnce()).isZero();
+		POINT3.verify(0, getRequestedFor(urlPathEqualTo("/payment/v3/session/" + SESSION_ID)));
+	}
+
+	@Test
+	@DisplayName("만료된_결제는_진행_중_목록에_나오지_않는다")
+	void 만료된_결제_진행_중_목록() {
+		startPayment();
+		expireHolds();
+		stubGetSession("""
+				{"id":"%s","status":"initiated"}""".formatted(SESSION_ID));
+		holdExpiryBatch.expireOnce();
+
+		assertThat(paymentService.inProgress(buyer()).items()).isEmpty();
 	}
 
 	@Test
@@ -778,7 +799,8 @@ class PaymentFlowTest extends IntegrationTest {
 			ReflectionTestUtils.setField(holdExpiryBatch, "point3Check", true);
 		}
 		assertThat(held()).isZero();
-		assertThat(paymentStatus()).containsExactly("CREATED");
+		// 회수했으니 결제도 끝낸다 (D-097). 구매자가 확정했더라도 승인을 보내지 않으므로 돈은 나가지 않는다
+		assertThat(paymentStatus()).containsExactly("EXPIRED");
 		POINT3.verify(0, getRequestedFor(urlPathMatching("/payment/v3/session/.*")));
 	}
 
@@ -1311,6 +1333,8 @@ class PaymentFlowTest extends IntegrationTest {
 				.isEqualTo(ErrorCode.HOLD_EXPIRED);
 		POINT3.verify(0, postRequestedFor(urlPathEqualTo("/capture/v2/" + SESSION_ID)));
 		assertThat(sold()).isZero();
+		// 만료로 끝난 결제를 승인 대기로 되살리지 않는다 (D-097)
+		assertThat(paymentStatus()).containsExactly("EXPIRED");
 	}
 
 	@Test

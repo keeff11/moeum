@@ -4753,3 +4753,51 @@ Hibernate 배치 쓰기(`jdbc.batch_size`)를 켜지 않아 flush 의 UPDATE 도
 테스트: `HoldExpiryPerGroupTest` — 뒤 묶음의 재고 행을 쥐고 배치를 돌리면 앞 묶음은 이미 커밋돼 RELEASED 가 보이고 앞 상품 재고 행을 `NOWAIT` 로 잡을 수 있다 ·
 남이 쥔 묶음은 기다리지 않고 건너뛰었다가 다음 회차에 푼다. 고치기 전 코드에서는 둘 다 실패한다(앞 묶음이 커밋되지 않음 · 쥔 묶음을 기다리다 타임아웃).
 기존 `HoldExpiryBatchTest` · `ReleaseConcurrencyTest` · `StockLockOrderTest` · `ClockMismatchTest` 는 그대로 통과한다.
+
+## D-097. 결제창을 열고 마치지 않은 1차금은 홀드를 회수할 때 EXPIRED 로 끝낸다
+
+**결정:** 만료 배치가 묶음의 홀드를 풀고 묶음을 EXPIRED 로 바꿀 때, 그 묶음의 `CREATED` 1차금도 **같은 트랜잭션에서** `EXPIRED` 로 바꾼다.
+`payment_event` 에 `CREATED → EXPIRED` (BATCH) 를 남긴다.
+
+```
+CREATED → CAPTURE_PENDING → CAPTURED
+        │                 → FAILED
+        └──▶ EXPIRED (1차금 · 홀드 회수)
+```
+
+### 문제 — 이탈한 결제가 CREATED 로 영원히 남았다
+
+결제창을 열었다가(세션을 붙였다가) 구매자가 끝내지 않으면, 만료 배치가 point3 에 물어보고(D-063) 홀드를 푼다.
+그때 바뀌는 것은 홀드(RELEASED)와 묶음(EXPIRED)뿐이었고 결제 행은 `CREATED` 로 남았다. 끝났다는 사실은 **묶음 상태로만** 알 수 있었다.
+
+- 결제 상태만 보는 쿼리는 이 건을 진행 중으로 본다. 그래서 읽는 쪽마다 묶음 상태를 같이 봐야 했다
+  (복귀 페이지 `readStatus` 의 `CREATED + 묶음 EXPIRED → 만료`, 선제 조회의 `g.status = 'PAY_PENDING'`, 셀러 결제 내역의 `g.status <> 'EXPIRED'`)
+- `idx_payment_pending` 의 `status = 'CREATED'` 구간에 끝난 건이 계속 쌓인다. 만료 전 조회(`findExpiredWithSession`)는 결제 쪽에서 출발할 때
+  이 구간을 훑으므로, 이탈이 쌓일수록 느려진다(로컬 실측 1천 17ms · 10만 451ms, `expiry-batch` 측정)
+- 결정 기록에 CREATED 로 남기기로 한 근거가 없다. 상태 머신에 맞는 값이 없어서 그대로 둔 것이다 — FAILED 는 point3 가 실패를 확인해 준 것이라 뜻이 다르다
+
+### 왜 FAILED 가 아니라 새 상태인가
+
+- **FAILED 는 재사용할 수 있다** (`isReusable`, D-023). 재결제가 같은 행을 CREATED 로 되돌린다. 이탈 건은 묶음이 이미 걷혀 재결제할 수 없다
+- FAILED 는 셀러 결제 내역에 '처리 실패' 로 잡힌다. 이탈은 실패가 아니라 구매자가 끝내지 않은 것이다
+- 구매자에게 하는 말도 다르다 — "결제에 실패했습니다" 가 아니라 "주문 시간이 만료되었습니다"
+
+### 바뀐 곳
+
+- `HoldExpiryBatch.releaseGroup` — 홀드를 하나라도 풀어 묶음을 EXPIRED 로 바꿨으면 `PaymentWriter.expireAbandoned` 를 부른다. `MANDATORY` 라 묶음과 따로 커밋되지 않는다
+- `Payment.markExpired` — CREATED 일 때만 바꾼다. CAPTURE_PENDING 은 배치가 애초에 풀지 않고, FAILED · CAPTURED 는 그대로 둔다. 2차금은 홀드가 없어 이 길을 타지 않는다
+- confirm (`markCapturePending`) — EXPIRED 면 세션 대조 뒤 바로 `HOLD_EXPIRED`. 엔티티 가드(IllegalStateException → 500)까지 가지 않는다
+- 복귀 페이지 상태 — EXPIRED 는 CREATED + 묶음 EXPIRED 와 같은 '만료' 응답
+- 셀러 결제 내역 — `p.status NOT IN ('CREATED', 'EXPIRED')`. 묶음 조건이 이미 걸러 결과는 같다
+- 이탈 해제(`/release`) · 교체는 1차금이 없는 묶음만 다루므로 바꿀 것이 없다
+- 진행 중 결제 목록 · 만료 전 조회 · 선제 조회는 `CREATED` 만 집으므로 자동으로 빠진다
+
+### 받아들인 것
+
+- **예전 데이터는 옮기지 않는다.** 이미 `CREATED` + 묶음 EXPIRED 인 행은 그대로 둔다. 읽는 쪽의 묶음 조건이 남아 있어 동작은 이전과 같고,
+  오픈 전에 지운다(예전 버그 데이터는 코드로 막지 않고 오픈 전에 지운다는 방침). 백필 UPDATE 는 배포 때 마이그레이션이 운영 잠금에 걸릴 위험만 더한다
+- **DB 컬럼 주석(`COMMENT 'CREATED, CAPTURE_PENDING, CAPTURED, FAILED'`)은 고치지 않는다.** 주석만 바꾸려고 `ALTER TABLE payment` 를 돌리지 않는다. 열은 VARCHAR(20) 이라 값 제약은 없다
+- **스위치를 끄고(`point3Check=false`) 풀어도 EXPIRED 가 된다.** 구매자가 point3 에서 확정했더라도 승인을 보내지 않으므로 돈은 나가지 않는다 — 회수된 뒤의 confirm 이 HOLD_EXPIRED 인 것은 전과 같다
+
+테스트: `PaymentFlowTest` — 만료 배치가 initiated 건을 풀면 결제가 EXPIRED 이고 `payment_event` 에 `CREATED>EXPIRED:BATCH` 가 남는다 · 다음 회차에는 point3 에 묻지 않는다 ·
+진행 중 결제 목록에 나오지 않는다 · 회수된 뒤 구매자가 확정한 confirm 은 HOLD_EXPIRED 이고 결제는 EXPIRED 로 남는다 · 스위치를 꺼도 EXPIRED.

@@ -5,8 +5,9 @@ package store.moeum.moeum.payment.domain;
  *
  * <pre>
  *   CREATED ──▶ CAPTURE_PENDING ──▶ CAPTURED
- *      │                │
- *      └──▶ FAILED ◀────┘
+ *      │  │             │
+ *      │  └──▶ FAILED ◀─┘
+ *      └──▶ EXPIRED   (1차금 · 홀드 회수, D-097)
  * </pre>
  *
  * <b>CAPTURE_PENDING 이 이 상태 머신의 핵심이다.</b> 승인 API 를 부르기 <em>전에</em>
@@ -30,7 +31,16 @@ public enum PaymentStatus {
 	CAPTURED,
 
 	/** 확정 실패. 홀드를 풀어도 안전하고, 같은 행을 재사용해 다시 시도할 수 있다 (D-023) */
-	FAILED;
+	FAILED,
+
+	/**
+	 * 결제창을 열었지만 구매자가 마치지 않은 채 홀드가 회수됐다 (D-097). 1차금만 이렇게 끝난다.
+	 *
+	 * 만료 배치가 묶음을 EXPIRED 로 내리는 같은 트랜잭션에서 바꾼다. <b>종료 상태다</b> — 묶음이 걷혀
+	 * 같은 행으로 다시 결제할 일이 없으므로 재사용하지 않고, 늦게 온 confirm 도 승인하지 않는다.
+	 * FAILED 와 나눈 이유는 point3 가 실패를 확인해 준 것이 아니라 구매자가 끝내지 않은 것이라서다.
+	 */
+	EXPIRED;
 
 	/** 결과를 모르는 상태. 되돌리기 금지 */
 	public boolean isPending() {

@@ -82,14 +82,14 @@ public record InProgressOrderResponse(
 	/**
 	 * 쿼리가 두 상태만 골라 오므로 다른 값은 올 수 없다.
 	 *
-	 * 그래도 {@code default} 를 두지 않고 남은 셋을 명시한다 — 상태가 늘었을 때
+	 * 그래도 {@code default} 를 두지 않고 남은 것들을 명시한다 — 상태가 늘었을 때
 	 * 컴파일이 깨져야 여기를 같이 보게 된다.
 	 */
 	private static PaymentResultResponse.PendingReason reasonOf(PaymentStatus status) {
 		return switch (status) {
 			case CREATED -> PaymentResultResponse.PendingReason.AWAITING_PAYMENT;
 			case CAPTURE_PENDING -> PaymentResultResponse.PendingReason.CONFIRMING;
-			case CAPTURED, FAILED -> throw new IllegalStateException(
+			case CAPTURED, FAILED, EXPIRED -> throw new IllegalStateException(
 					"진행 중이 아닌 결제가 목록에 섞였다: " + status);
 		};
 	}
