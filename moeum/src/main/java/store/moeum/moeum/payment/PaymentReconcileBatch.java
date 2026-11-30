@@ -51,12 +51,15 @@ public class PaymentReconcileBatch {
 	private static final int BATCH_SIZE = 50;
 
 	/**
-	 * 방금 만들어진 건은 건너뛴다.
+	 * 방금 {@code CAPTURE_PENDING} 이 된 건은 건너뛴다.
 	 *
-	 * 실시간 confirm 이 아직 승인 응답을 기다리는 중일 수 있다.
-	 * 곧바로 끼어들면 승인을 두 번 부른다 — 멱등해서 사고는 안 나지만 부를 이유가 없다.
+	 * 정상 결제도 승인 응답을 기다리는 동안은 {@code CAPTURE_PENDING} 이고, 타임아웃으로 끝난 건과 DB 에서 구분되지 않는다.
+	 * 곧바로 끼어들면 실시간 confirm 과 승인 호출이 겹친다 — 겹친 쪽이 4xx 를 받으면 출금된 결제를 실패로 내릴 수 있다 (D-075).
+	 *
+	 * <b>실시간 승인 호출의 최대 시간보다 길어야 한다</b> (D-098). 지금은 연결 3초 + 응답 10초 = 13초이고
+	 * 시계 차이 여유를 붙여 20초다. {@link store.moeum.moeum.payment.infra.Point3Properties} 의 타임아웃을 늘리면 같이 늘린다.
 	 */
-	private static final Duration SETTLE_DELAY = Duration.ofMinutes(1);
+	private static final Duration SETTLE_DELAY = Duration.ofSeconds(20);
 
 	/**
 	 * 선제 조회 한 회차에 묻는 건수 (D-091). 만료 배치의 조회 상한과 같다.
@@ -75,7 +78,11 @@ public class PaymentReconcileBatch {
 	@Value("${moeum.batch.payment-session-check:true}")
 	private boolean sessionCheck;
 
-	@Scheduled(fixedDelayString = "${moeum.batch.payment-reconcile-delay:60000}")
+	/**
+	 * 10초 주기 (D-098). 승인 결과를 모르는 구매자는 이 배치가 확정할 때까지 확인 중 화면에서 기다린다.
+	 * 대상은 {@code CAPTURE_PENDING} 뿐이라 비어 있으면 인덱스 조회 두 번으로 끝난다.
+	 */
+	@Scheduled(fixedDelayString = "${moeum.batch.payment-reconcile-delay:10000}")
 	public void run() {
 		int handled = reconcileOnce();
 		if (handled > 0) {
@@ -176,7 +183,7 @@ public class PaymentReconcileBatch {
 		}
 		log.warn("결과값 없이 구매자 확정 확인 — 승인 대사로 넘긴다: paymentId={}, status={}",
 				row.getPaymentId(), status);
-		// 방금 받은 상태로 바로 이어서 처리한다. 자정 승인 기한이 있어 다음 회차(1분 유예)를 기다리지 않는다
+		// 방금 받은 상태로 바로 이어서 처리한다. 자정 승인 기한이 있어 다음 회차(20초 유예)를 기다리지 않는다
 		applyStatus(row.getPaymentId(), status);
 		return true;
 	}

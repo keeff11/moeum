@@ -617,6 +617,26 @@ class PaymentFlowTest extends IntegrationTest {
 	}
 
 	@Test
+	@DisplayName("대사_배치는_실시간_승인_호출이_끝날_수_있는_시간_뒤에만_집는다")
+	void 유예_경계() {
+		String orderToken = startPayment();
+		stubCapture(500, "{}");
+		paymentService.confirm(buyer(), orderToken, SESSION_ID, null);
+		stubGetSession("""
+				{"id":"%s","status":"captured"}""".formatted(SESSION_ID));
+
+		// 15초 전. 실시간 승인 호출은 최대 13초(연결 3 + 응답 10)라 끝났겠지만, 시계 차이 여유 안쪽이다
+		jdbcTemplate.update("UPDATE payment SET updated_at = DATE_SUB(NOW(6), INTERVAL 15 SECOND)");
+		assertThat(reconcileBatch.reconcileOnce()).isZero();
+		assertThat(paymentStatus()).containsExactly("CAPTURE_PENDING");
+
+		// 25초 전. 유예(20초)를 넘겼다 — 1분을 기다리지 않고 바로 확정한다 (D-098)
+		jdbcTemplate.update("UPDATE payment SET updated_at = DATE_SUB(NOW(6), INTERVAL 25 SECOND)");
+		assertThat(reconcileBatch.reconcileOnce()).isEqualTo(1);
+		assertThat(paymentStatus()).containsExactly("CAPTURED");
+	}
+
+	@Test
 	@DisplayName("대사_배치는_집어간_건을_줄_뒤로_보내_미확정_건을_돌아가며_본다")
 	void 미확정_건_순환() {
 		Long older = pendingPayment(buyer(), sessionToken, SESSION_ID);
@@ -1723,7 +1743,7 @@ class PaymentFlowTest extends IntegrationTest {
 		ReflectionTestUtils.setField(alerter, "alertSender", originalAlertSender);
 	}
 
-	/** 배치의 유예 시간(1분)을 지나게 만든다 */
+	/** 배치의 유예 시간(20초)을 지나게 만든다 */
 	private void agePending() {
 		jdbcTemplate.update("UPDATE payment SET updated_at = DATE_SUB(NOW(6), INTERVAL 5 MINUTE)");
 	}

@@ -293,7 +293,8 @@ moeum:
       # 비어 있어도 앱은 뜬다. 다만 그러면 미확정 결제 알림이 로그에만 남는다
       webhook-url: ${SLACK_WEBHOOK_URL:}
     payment-pending:
-      # 승인 결과를 모르는 채로 이만큼 남으면 WARN. 대사 배치가 1분마다 열 번 넘게 물어도 모른다는 뜻이다
+      # 승인 결과를 모르는 채로 이만큼 남으면 WARN. 대사 배치가 10초마다 수십 번 물어도 모른다는 뜻이다.
+      # 시간 기준이라 배치 주기와 무관하다 — 몇 분짜리 point3 흔들림은 이 전에 확정돼 울리지 않는다 (D-098)
       warn-after: 15m
       # 승인 마감(커밋 다음 날 00:00 KST)까지 이만큼 남으면 CRITICAL(@channel)
       critical-before-deadline: 2h
