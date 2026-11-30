@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -109,7 +110,8 @@ public interface SaleFormRepository extends JpaRepository<SaleForm, Long> {
 	 * 두 요청이 같은 값(99)을 읽고 각자 +1 하면 재고 100 인데 101 개가 팔린다.
 	 * 조건을 WHERE 에 두면 판정과 갱신이 한 문장 안에서 원자적으로 끝난다.
 	 *
-	 * NOW(6) 은 DB 시각이다. 컨테이너와 커넥션을 Asia/Seoul 로 맞춰 뒀다.
+	 * {@code :now} 는 앱 시각(KST)이다 (D-095). closes_at 을 쓴 쪽과 같은 시계 · 같은 Hibernate 변환을 타야
+	 * JVM · DB 타임존 설정이 어긋나도 비교가 맞는다. DB 의 NOW(6) 를 쓰지 않는다.
 	 */
 	@Modifying(flushAutomatically = true)
 	@Query(value = """
@@ -118,9 +120,9 @@ public interface SaleFormRepository extends JpaRepository<SaleForm, Long> {
 			 WHERE id = :formId
 			   AND status = 'SELLING'
 			   AND stock_max - held - sold >= :qty
-			   AND (closes_at IS NULL OR closes_at > NOW(6))
+			   AND (closes_at IS NULL OR closes_at > :now)
 			""", nativeQuery = true)
-	int hold(@Param("formId") Long formId, @Param("qty") int qty);
+	int hold(@Param("formId") Long formId, @Param("qty") int qty, @Param("now") LocalDateTime now);
 
 	/**
 	 * 홀드 해제 — 재고를 되돌린다. 이탈 · 만료 · 결제 실패에서 쓴다.
@@ -157,7 +159,7 @@ public interface SaleFormRepository extends JpaRepository<SaleForm, Long> {
 	 * 엔티티를 올리지 않고 한 문장으로 끝낸다 — 수백 건이 한꺼번에 마감돼도 부담이 없고,
 	 * held/sold 를 메모리에 들고 있다 덮어쓸 위험도 없다.
 	 *
-	 * NOW(6) 은 DB 시각이다. hold 쿼리와 같은 기준을 쓴다.
+	 * {@code :now} 는 앱 시각이다. hold 쿼리와 같은 기준을 쓴다 (D-095).
 	 */
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
 	@Query(value = """
@@ -165,9 +167,9 @@ public interface SaleFormRepository extends JpaRepository<SaleForm, Long> {
 			   SET status = 'CLOSED'
 			 WHERE status = 'SELLING'
 			   AND closes_at IS NOT NULL
-			   AND closes_at <= NOW(6)
+			   AND closes_at <= :now
 			""", nativeQuery = true)
-	int closeExpired();
+	int closeExpired(@Param("now") LocalDateTime now);
 
 	/**
 	 * 목표수량 미달 처리를 아직 안 훑은 마감 폼 (D-026).
@@ -209,12 +211,13 @@ public interface SaleFormRepository extends JpaRepository<SaleForm, Long> {
 	 * 마감 알림을 보내려면 대상을 알아야 해서 UPDATE 전에 한 번 집는다.
 	 *
 	 * 두 쿼리의 조건이 같아야 한다 — 갈라지면 알림은 갔는데 마감이 안 됐거나 그 반대가 된다.
+	 * 그래서 호출자가 같은 {@code now} 를 두 쿼리에 넘긴다 (D-095).
 	 */
 	@Query(value = """
 			SELECT id FROM sale_form
 			 WHERE status = 'SELLING'
 			   AND closes_at IS NOT NULL
-			   AND closes_at <= NOW(6)
+			   AND closes_at <= :now
 			""", nativeQuery = true)
-	List<Long> findExpiredSellingIds();
+	List<Long> findExpiredSellingIds(@Param("now") LocalDateTime now);
 }

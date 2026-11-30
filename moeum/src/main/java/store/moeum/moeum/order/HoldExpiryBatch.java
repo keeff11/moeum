@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
+import store.moeum.moeum.global.jpa.JpaAuditingConfig;
 import store.moeum.moeum.order.domain.StockHold;
 import store.moeum.moeum.order.domain.StockHoldRepository;
 import store.moeum.moeum.payment.PaymentPendingAlerter;
@@ -18,6 +19,7 @@ import store.moeum.moeum.payment.exception.Point3UncertainException;
 import store.moeum.moeum.payment.infra.Point3Client;
 import store.moeum.moeum.payment.infra.Point3SessionStatus;
 
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -46,6 +48,9 @@ import java.util.Set;
  *
  * <b>오래 안 물어본 순으로 돌아가며 묻는다 (D-079).</b> 결론이 안 나는 건이 앞자리를 계속 차지하지 않게
  * 물어본 시각을 찍어 줄 뒤로 보낸다. 결론이 안 난 횟수가 기준을 넘으면 Slack 으로 알린다.
+ *
+ * <b>만료 판정은 앱 시각으로 한다 (D-095).</b> expires_at 을 쓴 주문 생성과 결제 검증이 앱 시계를 쓴다.
+ * DB 의 NOW(6) 와 섞으면 JVM · DB 타임존 설정이 하나만 어긋나도 9시간씩 일찍 또는 늦게 푼다.
  *
  * point3 조회는 트랜잭션 밖에서 한다 (CLAUDE.md 규칙 1). 그래서 이 클래스에는 {@code @Transactional}
  * 이 없고, 회수만 {@link TransactionTemplate} 으로 짧게 묶는다.
@@ -96,10 +101,13 @@ public class HoldExpiryBatch {
 	 *
 	 * CAPTURE_PENDING 인 묶음은 조회 쿼리에서 제외된다 —
 	 * 승인 결과를 모르는 상태에서 재고를 남에게 넘기면 초과 판매가 된다.
+	 *
+	 * 조회와 회수가 같은 기준 시각을 쓴다. 조회 뒤에 만료된 홀드는 이번 회차 회수 대상에도 들지 않는다.
 	 */
 	public int expireOnce() {
-		Set<Long> cleared = point3Check ? checkPayers() : Set.of();
-		Integer released = transactionTemplate.execute(status -> release(cleared));
+		LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST);
+		Set<Long> cleared = point3Check ? checkPayers(now) : Set.of();
+		Integer released = transactionTemplate.execute(status -> release(now, cleared));
 		return released == null ? 0 : released;
 	}
 
@@ -108,9 +116,9 @@ public class HoldExpiryBatch {
 	 *
 	 * @return 물어본 결과 풀어도 되는 묶음 id
 	 */
-	private Set<Long> checkPayers() {
+	private Set<Long> checkPayers(LocalDateTime now) {
 		Set<Long> cleared = new HashSet<>();
-		for (PaymentRepository.ExpiredSession row : paymentRepository.findExpiredWithSession(CHECK_SIZE)) {
+		for (PaymentRepository.ExpiredSession row : paymentRepository.findExpiredWithSession(now, CHECK_SIZE)) {
 			Check check;
 			boolean stop = false;
 			try {
@@ -208,10 +216,10 @@ public class HoldExpiryBatch {
 		}
 	}
 
-	private int release(Set<Long> cleared) {
+	private int release(LocalDateTime now, Set<Long> cleared) {
 		// 고르기는 오래된 홀드부터(홀드 id 순), 재고 고치기는 판매 폼 id 순이다 (D-086).
 		// 한 회차에 여러 폼의 재고를 고치므로, 주문 생성(판매 폼 id 오름차순)과 순서가 엇갈리면 교착이 난다
-		List<StockHold> expired = stockHoldRepository.findExpiredForUpdate(BATCH_SIZE).stream()
+		List<StockHold> expired = stockHoldRepository.findExpiredForUpdate(now, BATCH_SIZE).stream()
 				.sorted(Comparator.comparing((StockHold hold) -> hold.getSaleForm().getId())
 						.thenComparing(StockHold::getId))
 				.toList();

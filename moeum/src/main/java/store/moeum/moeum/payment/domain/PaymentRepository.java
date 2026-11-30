@@ -193,6 +193,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 	 * <b>오래 안 물어본 순으로 집는다 (D-079).</b> id 순이면 결론이 안 나는 건이 계속 앞자리를 차지해
 	 * {@code limit} 을 넘게 쌓였을 때 뒤쪽 건은 차례가 오지 않는다. NULL(한 번도 안 본 건)이 맨 앞이다.
 	 * DISTINCT 라 정렬 컬럼을 SELECT 에도 둔다.
+	 *
+	 * {@code :now} 는 앱 시각(KST)이다 (D-095). 회수 쿼리와 같은 값을 받는다.
 	 */
 	@Query(value = """
 			SELECT DISTINCT p.id AS paymentId, p.order_group_id AS orderGroupId, p.session_id AS sessionId,
@@ -201,14 +203,14 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 			  JOIN orders o  ON o.id = h.order_id
 			  JOIN payment p ON p.order_group_id = o.order_group_id
 			 WHERE h.status = 'HELD'
-			   AND h.expires_at < NOW(6)
+			   AND h.expires_at < :now
 			   AND p.phase = 'FIRST'
 			   AND p.status = 'CREATED'
 			   AND p.session_id IS NOT NULL
 			 ORDER BY p.hold_checked_at, p.id
 			 LIMIT :limit
 			""", nativeQuery = true)
-	List<ExpiredSession> findExpiredWithSession(@Param("limit") int limit);
+	List<ExpiredSession> findExpiredWithSession(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
 	/**
 	 * 만료 배치가 물어본 시각을 찍고, 결론이 안 났으면 횟수를 올린다 (D-079).

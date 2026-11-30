@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import store.moeum.moeum.global.error.ErrorCode;
+import store.moeum.moeum.global.jpa.JpaAuditingConfig;
 import store.moeum.moeum.order.domain.Order;
 import store.moeum.moeum.order.domain.OrderItem;
 import store.moeum.moeum.order.domain.StockHold;
@@ -14,6 +15,7 @@ import store.moeum.moeum.saleform.domain.SaleForm;
 import store.moeum.moeum.saleform.domain.SaleFormRepository;
 import store.moeum.moeum.saleform.domain.SaleFormStatus;
 
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +60,8 @@ public class StockLedger implements StockGuard {
 	public void acquire(SaleForm form, List<ProductOption> options, Map<Long, Integer> qtyByOption) {
 		int totalQty = options.stream().mapToInt(option -> qtyByOption.get(option.getId())).sum();
 
-		int affected = saleFormRepository.hold(form.getId(), totalQty);
+		// 마감 비교는 앱 시각으로 한다. closes_at 을 쓴 쪽과 같은 시계다 (D-095)
+		int affected = saleFormRepository.hold(form.getId(), totalQty, LocalDateTime.now(JpaAuditingConfig.KST));
 		if (affected == 0) {
 			log.info("재고 확보 실패: saleFormId={}, qty={}, status={}",
 					form.getId(), totalQty, form.getStatus());

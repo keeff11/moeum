@@ -46,7 +46,7 @@ UPDATE sale_form
  WHERE id = :formId
    AND status = 'SELLING'
    AND stock_max - held - sold >= :qty
-   AND (closes_at IS NULL OR closes_at > NOW());
+   AND (closes_at IS NULL OR closes_at > :now);   -- :now 는 앱 시각(KST). DB 의 NOW() 를 쓰지 않는다 (D-095)
 ```
 
 영향 행이 0이면 품절 또는 마감. `SELECT` 후 `UPDATE`가 아니라 **한 방으로** 처리한다.

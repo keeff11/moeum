@@ -481,7 +481,7 @@ CREATE TABLE outbox (
 --  WHERE id = :formId
 --    AND status = 'SELLING'
 --    AND stock_max - held - sold >= :qty
---    AND (closes_at IS NULL OR closes_at > NOW());
+--    AND (closes_at IS NULL OR closes_at > :now);   -- :now 는 앱 시각 (D-095)
 
 -- 2) 홀드 확정 / 해제
 -- UPDATE sale_form SET held = held - :qty, sold = sold + :qty WHERE id = :formId;
@@ -504,7 +504,7 @@ CREATE TABLE outbox (
 --   JOIN orders o       ON o.id = h.order_id
 --   JOIN order_group g  ON g.id = o.order_group_id
 --   LEFT JOIN payment p ON p.order_group_id = g.id AND p.status = 'CAPTURE_PENDING'
---  WHERE h.status = 'HELD' AND h.expires_at < NOW(6) AND p.id IS NULL
+--  WHERE h.status = 'HELD' AND h.expires_at < :now AND p.id IS NULL   -- :now 는 앱 시각 (D-095)
 --  LIMIT 100 FOR UPDATE SKIP LOCKED;
 
 -- 6) 2차금 청구 대상 — 묶음의 모든 주문이 ARRIVED

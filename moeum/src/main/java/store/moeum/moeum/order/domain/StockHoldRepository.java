@@ -52,6 +52,8 @@ public interface StockHoldRepository extends JpaRepository<StockHold, Long> {
 	 * FOR UPDATE SKIP LOCKED 로 인스턴스 간에 나눠 집는다.
 	 * 다른 인스턴스가 잡은 행은 기다리지 않고 건너뛴다.
 	 * 잠금은 SQL 에 직접 적는다 — 네이티브 쿼리에는 @Lock 을 붙일 수 없다.
+	 *
+	 * {@code :now} 는 앱 시각(KST)이다 (D-095). expires_at 을 쓴 주문 생성 · 결제 검증과 같은 시계다.
 	 */
 	@Query(value = """
 			SELECT h.* FROM stock_hold h
@@ -59,13 +61,13 @@ public interface StockHoldRepository extends JpaRepository<StockHold, Long> {
 			  JOIN order_group g ON g.id = o.order_group_id
 			  LEFT JOIN payment p ON p.order_group_id = g.id AND p.status = 'CAPTURE_PENDING'
 			 WHERE h.status = 'HELD'
-			   AND h.expires_at < NOW(6)
+			   AND h.expires_at < :now
 			   AND p.id IS NULL
 			 ORDER BY h.id
 			 LIMIT :limit
 			 FOR UPDATE OF h SKIP LOCKED
 			""", nativeQuery = true)
-	List<StockHold> findExpiredForUpdate(@Param("limit") int limit);
+	List<StockHold> findExpiredForUpdate(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
 	long countByStatus(HoldStatus status);
 

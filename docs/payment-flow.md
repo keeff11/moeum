@@ -279,7 +279,7 @@ SELECT h.* FROM stock_hold h
   JOIN order_group g  ON g.id = o.order_group_id
   LEFT JOIN payment p ON p.order_group_id = g.id AND p.status = 'CAPTURE_PENDING'
  WHERE h.status = 'HELD'
-   AND h.expires_at < NOW(6)
+   AND h.expires_at < :now   -- 앱 시각(KST). expires_at 을 쓴 쪽과 같은 시계다 (D-095)
    AND p.id IS NULL          -- 미확정 묶음은 건드리지 않는다
  LIMIT 100 FOR UPDATE SKIP LOCKED;
 ```
