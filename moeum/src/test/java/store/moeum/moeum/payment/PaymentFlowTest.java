@@ -1390,6 +1390,75 @@ class PaymentFlowTest extends IntegrationTest {
 				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
 	}
 
+	// ---------------------------------------------------------------- 확정된 세션은 바꾸지 않는다 (D-094)
+
+	/**
+	 * 결제창 A 에서 확정까지 마쳤는데, 그 confirm 이 닿기 전에 다른 탭에서 결제하기를 또 누른 경우.
+	 * 바꾸면 A 의 confirm 이 SESSION_MISMATCH 로 거절돼 구매자가 결제를 끝내고 실패를 본다.
+	 */
+	@Test
+	@DisplayName("이전_세션을_구매자가_확정했으면_새_세션을_만들지_않고_이전_세션으로_승인된다")
+	void 확정된_세션은_바꾸지_않는다() {
+		String orderToken = startPayment();
+		stubGetSession("""
+				{"id":"%s","status":"committed"}""".formatted(SESSION_ID));
+		stubCreateSession(SESSION_ID_2);
+
+		assertThatThrownBy(() -> paymentService.pay(buyer(), sessionToken))
+				.isInstanceOf(BusinessException.class)
+				.extracting(e -> ((BusinessException) e).errorCode())
+				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
+		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
+
+		// 앞 창의 confirm 이 늦게 닿아도 그대로 승인된다
+		stubCapture(200, """
+				{"id":"%s","status":"captured"}""".formatted(SESSION_ID));
+		PaymentResultResponse result = paymentService.confirm(buyer(), orderToken, SESSION_ID, null);
+		assertThat(result.status()).isEqualTo(PaymentResultResponse.Status.PAID);
+	}
+
+	@Test
+	@DisplayName("이전_세션이_확정_전이면_결제창을_닫고_떠난_것일_수_있어_새_세션으로_바꾼다")
+	void 확정_전_세션은_바꾼다() {
+		startPayment();
+		stubGetSession("""
+				{"id":"%s","status":"initiated"}""".formatted(SESSION_ID));
+		stubCreateSession(SESSION_ID_2);
+
+		PaySessionResponse retry = paymentService.pay(buyer(), sessionToken);
+
+		assertThat(retry.sessionId()).isEqualTo(SESSION_ID_2);
+		assertThat(paymentSessionId()).containsExactly(SESSION_ID_2);
+	}
+
+	@Test
+	@DisplayName("이전_세션을_물어보지_못하면_바꾸지_않고_재시도_가능한_오류로_답한다")
+	void 이전_세션_조회_실패() {
+		startPayment();
+		POINT3.stubFor(get(urlPathEqualTo("/payment/v3/session/" + SESSION_ID)).willReturn(json(503, "{}")));
+		stubCreateSession(SESSION_ID_2);
+
+		assertThatThrownBy(() -> paymentService.pay(buyer(), sessionToken))
+				.isInstanceOf(BusinessException.class)
+				.extracting(e -> ((BusinessException) e).errorCode())
+				.isEqualTo(ErrorCode.TEMPORARY_ERROR);
+		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
+	}
+
+	@Test
+	@DisplayName("point3_에_없는_세션이면_확정됐을_수_없어_새_세션으로_바꾼다")
+	void 없는_세션은_바꾼다() {
+		startPayment();
+		POINT3.stubFor(get(urlPathEqualTo("/payment/v3/session/" + SESSION_ID)).willReturn(json(404, "{}")));
+		stubCreateSession(SESSION_ID_2);
+
+		PaySessionResponse retry = paymentService.pay(buyer(), sessionToken);
+
+		assertThat(retry.sessionId()).isEqualTo(SESSION_ID_2);
+	}
+
 	/**
 	 * 다른 탭에서 결제하기를 또 눌렀는데, 그 요청이 point3 세션을 만드는 사이에
 	 * 첫 탭이 승인을 시작한 경우 (D-076). 세션 생성은 트랜잭션 밖이라 그 틈을 writer 로 쪼개 재현한다.

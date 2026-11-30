@@ -81,6 +81,7 @@ public class PaymentService {
 		PaymentWriter.Prepared prepared = prepare(() -> writer.prepareFirst(user.kakaoId(), sessionToken));
 
 		// 트랜잭션 밖이다. point3 가 느려도 DB 락을 잡지 않는다
+		requirePreviousSessionNotCommitted(prepared);
 		Point3Session session = createSession(prepared);
 
 		// 재결제(창을 닫고 다시 누른 경우)면 처음 발급한 토큰이 돌아온다
@@ -282,6 +283,7 @@ public class PaymentService {
 	public PaySessionResponse paySecond(SessionUser user, String orderToken) {
 		PaymentWriter.Prepared prepared = prepare(() -> writer.prepareSecond(user.kakaoId(), orderToken));
 
+		requirePreviousSessionNotCommitted(prepared);
 		Point3Session session = createSession(prepared);
 
 		writer.attachSession(prepared, session, orderToken);
@@ -306,6 +308,46 @@ public class PaymentService {
 			return preparing.get();
 		} catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
 			log.info("결제하기가 동시에 들어와 늦은 쪽을 막는다: {}", e.getMostSpecificCause().getMessage());
+			throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+		}
+	}
+
+	/**
+	 * 붙어 있던 세션을 구매자가 이미 확정했으면 새 세션으로 바꾸지 않는다 (D-094).
+	 *
+	 * 결제창을 연 채 다른 탭에서 결제하기를 또 누르면, payment 는 아직 CREATED 라 재결제와 구분되지 않는다.
+	 * 그대로 바꾸면 구매자가 앞 창에서 확정까지 마쳤어도 그 창의 confirm 이 SESSION_MISMATCH 로 거절되고,
+	 * 선제 조회 · 만료 배치도 새 세션만 물어 앞 확정을 놓친다. 돈은 안 나가지만 구매자는 결제를 끝내고 실패를 본다.
+	 * 확정된 세션은 앞 창의 confirm 이나 선제 조회(D-091)가 이어서 승인하므로 진행 중으로 답한다.
+	 *
+	 * identified · initiated 는 막지 않는다. 결제창을 닫고 떠난 사람이 다시 결제할 수 없게 된다.
+	 * point3 에 없는 세션(404)이면 확정됐을 수 없으니 바꾼다. 그 밖의 조회 실패는 확정 여부를 모르는 채 바꾸지 않고
+	 * 세션 생성 실패와 같이 재시도 가능한 오류로 답한다 — point3 가 안 되면 어차피 세션 생성도 안 된다.
+	 *
+	 * 이 조회와 세션 붙이기 사이에 앞 창이 확정하는 틈은 남는다. 그때는 이전과 같다(confirm 이 먼저 오면 D-076 이 막는다).
+	 */
+	private void requirePreviousSessionNotCommitted(PaymentWriter.Prepared prepared) {
+		String previous = prepared.sessionIdAtPrepare();
+		if (previous == null) {
+			return;
+		}
+		Point3SessionStatus status;
+		try {
+			status = point3Client.getSession(previous).status();
+		} catch (Point3FailedException e) {
+			if (e.status() == 404) {
+				return;
+			}
+			log.error("이전 세션 조회 실패 — 새 세션을 만들지 않는다: paymentId={}, status={}",
+					prepared.paymentId(), e.status());
+			throw new BusinessException(ErrorCode.TEMPORARY_ERROR);
+		} catch (Point3Exception e) {
+			log.error("이전 세션 조회 실패 — 새 세션을 만들지 않는다: paymentId={}", prepared.paymentId(), e);
+			throw new BusinessException(ErrorCode.TEMPORARY_ERROR);
+		}
+		if (status.isPayerCommitted()) {
+			log.info("이전 세션을 구매자가 이미 확정해 새 세션을 만들지 않는다: paymentId={}, status={}",
+					prepared.paymentId(), status);
 			throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
 		}
 	}

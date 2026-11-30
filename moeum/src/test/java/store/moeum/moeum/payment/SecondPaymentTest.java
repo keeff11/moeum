@@ -301,6 +301,26 @@ class SecondPaymentTest extends IntegrationTest {
 	}
 
 	@Test
+	@DisplayName("2차금도_이전_세션을_구매자가_확정했으면_새_세션을_만들지_않는다")
+	void 이차금_확정된_세션은_바꾸지_않는다() {
+		String orderToken = payFirstWithPayerId(3);
+		saleFormService.markArrived(sellerKakaoId, setup.saleFormId());
+		stubCreateSession();
+		paymentService.paySecond(buyer(), orderToken);
+		POINT3.stubFor(get(urlPathEqualTo("/payment/v3/session/" + SESSION_ID))
+				.willReturn(json(200, """
+						{"id":"%s","status":"committed"}""".formatted(SESSION_ID))));
+
+		// D-094
+		assertThatThrownBy(() -> paymentService.paySecond(buyer(), orderToken))
+				.isInstanceOf(BusinessException.class)
+				.extracting(e -> ((BusinessException) e).errorCode())
+				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
+		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		assertThat(secondPaymentStatus()).isEqualTo("CREATED");
+	}
+
+	@Test
 	@DisplayName("이미_2차금까지_끝났으면_다시_열지_않는다")
 	void 중복_이차금() {
 		String orderToken = payFirstWithPayerId(3);
