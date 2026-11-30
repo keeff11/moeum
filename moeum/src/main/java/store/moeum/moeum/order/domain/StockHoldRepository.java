@@ -30,9 +30,9 @@ public interface StockHoldRepository extends JpaRepository<StockHold, Long> {
 	/**
 	 * 이탈 해제용 (D-088). 묶음을 잠근 뒤에 부른다.
 	 *
-	 * <b>남이 쥔 홀드는 기다리지 않고 건너뛴다.</b> 묶음 잠금을 쥔 채로 홀드를 기다리는 상대는 만료 배치뿐이다
-	 * (결제 확정 · 교체는 묶음부터 잡아 여기까지 오지 못한다). 배치는 그 홀드를 이미 풀고 있고,
-	 * 커밋하면서 묶음 행을 고치러 오므로 여기서 기다리면 서로 상대를 기다린다.
+	 * <b>남이 쥔 홀드는 기다리지 않고 건너뛴다.</b> 예전 만료 배치는 홀드를 먼저 잡고 커밋하면서 묶음 행을
+	 * 고치러 와서, 여기서 기다리면 서로 상대를 기다렸다. 지금은 배치도 묶음부터 잡아(D-096) 그런 상대가 없지만,
+	 * 홀드를 묶음 없이 잡는 경로가 다시 생겨도 교착이 나지 않도록 남겨 둔다.
 	 * 순서는 {@link #findByOrderIdIn} 과 같은 판매 폼 id 순이다 (D-086).
 	 */
 	@Query(value = """
@@ -44,30 +44,45 @@ public interface StockHoldRepository extends JpaRepository<StockHold, Long> {
 	List<StockHold> findByOrderIdInForUpdateSkipLocked(@Param("orderIds") List<Long> orderIds);
 
 	/**
-	 * 만료 홀드 회수 대상.
+	 * 만료 홀드를 가진 묶음 — 만료 배치의 후보 (D-096). 오래된 홀드를 가진 묶음부터다.
 	 *
-	 * <b>CAPTURE_PENDING 인 묶음은 건너뛴다.</b> 승인 결과를 모르는 상태에서 재고를 남에게 넘기면,
-	 * 승인이 뒤늦게 성공했을 때 초과 판매가 된다 (4단계에서 payment 가 생기면 이 조건이 살아난다).
+	 * <b>잠그지 않는다.</b> 잠금은 배치가 묶음마다 트랜잭션을 열어 묶음 → 홀드 순으로 잡고,
+	 * 잡은 다음 상태를 다시 본다. 여기서 홀드를 잠그면 회차 전체가 한 트랜잭션이 되어 재고 행 잠금을 오래 쥔다.
 	 *
-	 * FOR UPDATE SKIP LOCKED 로 인스턴스 간에 나눠 집는다.
-	 * 다른 인스턴스가 잡은 행은 기다리지 않고 건너뛴다.
-	 * 잠금은 SQL 에 직접 적는다 — 네이티브 쿼리에는 @Lock 을 붙일 수 없다.
+	 * CAPTURE_PENDING 인 묶음은 후보에서 뺀다. 풀 수 없는 건이 앞자리를 차지하지 않게 하려는 것이고,
+	 * 풀지 않는다는 판단 자체는 배치가 묶음을 잠근 뒤에 다시 한다.
 	 *
 	 * {@code :now} 는 앱 시각(KST)이다 (D-095). expires_at 을 쓴 주문 생성 · 결제 검증과 같은 시계다.
 	 */
 	@Query(value = """
-			SELECT h.* FROM stock_hold h
-			  JOIN orders o      ON o.id = h.order_id
-			  JOIN order_group g ON g.id = o.order_group_id
-			  LEFT JOIN payment p ON p.order_group_id = g.id AND p.status = 'CAPTURE_PENDING'
+			SELECT o.order_group_id FROM stock_hold h
+			  JOIN orders o ON o.id = h.order_id
+			  LEFT JOIN payment p ON p.order_group_id = o.order_group_id AND p.status = 'CAPTURE_PENDING'
 			 WHERE h.status = 'HELD'
 			   AND h.expires_at < :now
 			   AND p.id IS NULL
-			 ORDER BY h.id
+			 GROUP BY o.order_group_id
+			 ORDER BY MIN(h.id)
 			 LIMIT :limit
-			 FOR UPDATE OF h SKIP LOCKED
 			""", nativeQuery = true)
-	List<StockHold> findExpiredForUpdate(@Param("now") LocalDateTime now, @Param("limit") int limit);
+	List<Long> findExpiredGroupIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+	/**
+	 * 만료 배치가 묶음을 잠근 뒤 그 묶음의 만료 홀드를 잠근다 (D-096).
+	 *
+	 * 만료 여부를 여기서 다시 본다. 후보를 읽은 뒤 교체로 홀드가 새로 잡혔으면 풀면 안 된다.
+	 * 순서는 {@link #findByOrderIdIn} 과 같은 판매 폼 id 순이다 (D-086).
+	 */
+	@Query(value = """
+			SELECT * FROM stock_hold
+			 WHERE order_id IN (:orderIds)
+			   AND status = 'HELD'
+			   AND expires_at < :now
+			 ORDER BY sale_form_id, id
+			 FOR UPDATE
+			""", nativeQuery = true)
+	List<StockHold> findExpiredByOrderIdInForUpdate(@Param("orderIds") List<Long> orderIds,
+			@Param("now") LocalDateTime now);
 
 	long countByStatus(HoldStatus status);
 
