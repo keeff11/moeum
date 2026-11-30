@@ -311,12 +311,12 @@ class SecondPaymentTest extends IntegrationTest {
 				.willReturn(json(200, """
 						{"id":"%s","status":"committed"}""".formatted(SESSION_ID))));
 
-		// D-094
+		// D-094. 조회는 새 세션을 만든 뒤라 세션 생성은 두 번 불린다
 		assertThatThrownBy(() -> paymentService.paySecond(buyer(), orderToken))
 				.isInstanceOf(BusinessException.class)
 				.extracting(e -> ((BusinessException) e).errorCode())
 				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
-		POINT3.verify(1, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
+		POINT3.verify(2, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
 		assertThat(secondPaymentStatus()).isEqualTo("CREATED");
 	}
 

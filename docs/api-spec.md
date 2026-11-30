@@ -405,7 +405,7 @@ failUrl    = https://moeum.com/orders/{orderToken}?p3=fail
 - 승인 결과 대기 중(`CONFIRMING`)이면 `409 PAYMENT_IN_PROGRESS` — 이중 결제 방지
 - 🆕 세션을 만드는 사이 다른 탭에서 승인이 시작되거나 끝났어도 `409 PAYMENT_IN_PROGRESS` 다 (D-076). 처리는 위와 같다
 - 🆕 결제하기가 동시에 두 번 오면 먼저 세션을 붙인 쪽만 남고 늦은 쪽은 `409 PAYMENT_IN_PROGRESS` 다 (D-077). 먼저 연 결제창을 그대로 쓰면 된다
-- 🆕 이전 결제창에서 구매자가 이미 확정까지 마쳤으면 새 세션을 만들지 않고 `409 PAYMENT_IN_PROGRESS` 다 (D-094). 그 결제는 이전 창의 confirm 이나 선제 조회가 승인한다 — `GET /orders/{orderToken}` 으로 결과를 보면 된다. 확정 전(본인인증 · 진행 중)이면 지금처럼 새 세션으로 바뀐다
+- 🆕 이전 결제창에서 구매자가 이미 확정까지 마쳤으면 새 세션으로 바꾸지 않고 `409 PAYMENT_IN_PROGRESS` 다 (D-094). 그 결제는 이전 창의 confirm 이나 선제 조회가 승인한다 — `GET /orders/{orderToken}` 으로 결과를 보면 된다. 확정 전(본인인증 · 진행 중)이면 지금처럼 새 세션으로 바뀐다
 - 🆕 이전 세션을 point3 에 물어보지 못하면 `503 TEMPORARY_ERROR` 다 (D-094). 같은 버튼으로 다시 부르면 된다
 - 결제 페이지를 떠났다면 `GET /orders/{orderToken}` · `GET /me/orders/in-progress` 의 `sessionToken` 으로 부른다
 
