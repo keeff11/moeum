@@ -39,6 +39,15 @@ public interface OrderGroupRepository extends JpaRepository<OrderGroup, Long> {
 	Optional<OrderGroup> findBySessionTokenForUpdate(@Param("sessionToken") String sessionToken);
 
 	/**
+	 * 만료 배치용 잠금 조회 (D-096). 남이 쥔 묶음은 기다리지 않고 비어 돌아온다.
+	 *
+	 * 쥔 쪽은 결제 확정 · 이탈 해제 · 교체 · 다른 인스턴스의 배치다. 어느 쪽이든 끝나고 나서 다음 회차에 다시 보면 된다.
+	 * 잠금은 SQL 에 직접 적는다 — 네이티브 쿼리에는 @Lock 을 붙일 수 없다.
+	 */
+	@Query(value = "SELECT * FROM order_group WHERE id = :id FOR UPDATE SKIP LOCKED", nativeQuery = true)
+	Optional<OrderGroup> findByIdForUpdateSkipLocked(@Param("id") Long id);
+
+	/**
 	 * 아직 결제창에 들어가지 않은 세션 (D-015 · D-037).
 	 *
 	 * <b>CREATED 만 본다.</b> PAY_PENDING 부터는 결제창까지 간 것이라 이어받을 대상이 아니다 —

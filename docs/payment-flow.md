@@ -273,15 +273,25 @@ for (Payment p : paymentRepo.findStalePending()) {
 
 ### 홀드 만료 배치 쿼리
 
+묶음 하나를 트랜잭션 하나로 푼다 (D-096). 후보는 잠그지 않고 읽고, 잠금은 묶음마다 잡는다.
+
 ```sql
-SELECT h.* FROM stock_hold h
+-- 1. 후보 묶음 — 잠그지 않는다
+SELECT o.order_group_id FROM stock_hold h
   JOIN orders o       ON o.id = h.order_id
-  JOIN order_group g  ON g.id = o.order_group_id
-  LEFT JOIN payment p ON p.order_group_id = g.id AND p.status = 'CAPTURE_PENDING'
+  LEFT JOIN payment p ON p.order_group_id = o.order_group_id AND p.status = 'CAPTURE_PENDING'
  WHERE h.status = 'HELD'
    AND h.expires_at < :now   -- 앱 시각(KST). expires_at 을 쓴 쪽과 같은 시계다 (D-095)
    AND p.id IS NULL          -- 미확정 묶음은 건드리지 않는다
- LIMIT 100 FOR UPDATE SKIP LOCKED;
+ GROUP BY o.order_group_id ORDER BY MIN(h.id) LIMIT 100;
+
+-- 2. 묶음마다 트랜잭션 — 묶음 → 홀드 → 판매 폼 순 (D-088 · D-086)
+SELECT * FROM order_group WHERE id = :id FOR UPDATE SKIP LOCKED;   -- 남이 쥐었으면 다음 회차
+-- (잠근 뒤 결제 상태를 다시 본다: CAPTURE_PENDING · 확인 못 한 결제창이면 풀지 않는다)
+SELECT * FROM stock_hold
+ WHERE order_id IN (:orderIds) AND status = 'HELD' AND expires_at < :now
+ ORDER BY sale_form_id, id FOR UPDATE;
+-- 판매 폼 · 옵션 held 를 되돌리고 커밋
 ```
 
 ---
