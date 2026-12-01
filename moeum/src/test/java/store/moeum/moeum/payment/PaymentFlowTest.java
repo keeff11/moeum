@@ -1592,35 +1592,60 @@ class PaymentFlowTest extends IntegrationTest {
 	/**
 	 * 재결제에서 결제하기를 두 번 누른 경우 (D-077). 둘 다 prepare 를 통과하고 각자 세션을 받아 온다.
 	 * 나중 것이 덮으면 먼저 받은 응답으로 연 결제창이 SESSION_MISMATCH 로 거절된다.
+	 * 늦은 쪽은 409 가 아니라 먼저 붙은 세션을 그대로 받는다 (D-099).
 	 */
 	@Test
-	@DisplayName("세션을_먼저_붙인_요청만_남고_늦은_요청은_막는다")
+	@DisplayName("세션을_먼저_붙인_요청만_남고_늦은_요청은_그_세션을_받는다")
 	void 결제하기_두_번() {
-		startPayment();
+		String orderToken = startPayment();
 		PaymentWriter.Prepared first = paymentWriter.prepareFirst(buyer().kakaoId(), sessionToken);
 		PaymentWriter.Prepared second = paymentWriter.prepareFirst(buyer().kakaoId(), sessionToken);
 
-		paymentWriter.attachSession(first, otherSession(), "ord_first");
+		PaymentWriter.AttachedSession won = paymentWriter.attachSession(first, otherSession(), "ord_first");
+		PaymentWriter.AttachedSession late = paymentWriter.attachSession(second, new Point3Session(
+				"pymt_sess-019f0000-0000-7000-9000-000000000002", null, 99000, 90000, 9000, 0, "KRW"), "ord_second");
 
-		assertThatThrownBy(() -> paymentWriter.attachSession(second, new Point3Session(
-				"pymt_sess-019f0000-0000-7000-9000-000000000002", null, 99000, 90000, 9000, 0, "KRW"), "ord_second"))
-				.isInstanceOf(BusinessException.class)
-				.extracting(e -> ((BusinessException) e).errorCode())
-				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
+		assertThat(late).isEqualTo(won);
+		assertThat(late.sessionId()).isEqualTo(otherSession().id());
+		// 재결제라 처음 발급한 토큰이 그대로다
+		assertThat(late.orderToken()).isEqualTo(orderToken);
+		assertThat(late.amount()).isEqualTo(first.amount());
 		assertThat(paymentSessionId()).containsExactly(otherSession().id());
 	}
 
 	/**
-	 * 첫 결제하기가 동시에 여러 번 온 경우 (D-077). 전에는 payment 행을 같이 만들다 유니크 키에 걸린 쪽이 500 이었다.
+	 * 늦은 요청이 붙이려는 사이 결제가 실패하고 또 다른 재결제가 세션을 비운 경우 (D-099).
+	 * 돌려줄 세션이 아직 없으니 진행 중으로 답한다. 비운 요청이 곧 자기 세션을 붙인다.
 	 */
 	@Test
-	@DisplayName("첫_결제하기가_동시에_와도_하나만_통과하고_나머지는_진행_중으로_답한다")
+	@DisplayName("다른_재결제가_세션을_비운_사이면_진행_중으로_답한다")
+	void 세션이_비워진_사이() {
+		startPayment();
+		PaymentWriter.Prepared late = paymentWriter.prepareFirst(buyer().kakaoId(), sessionToken);
+
+		// 앞 창이 승인에 실패하고 다른 탭이 재결제를 준비해 세션을 비운 상태 (resetForRetry 결과와 같다)
+		jdbcTemplate.update("UPDATE payment SET session_id = NULL, status = 'CREATED'");
+
+		assertThatThrownBy(() -> paymentWriter.attachSession(late, otherSession(), "ord_other"))
+				.isInstanceOf(BusinessException.class)
+				.extracting(e -> ((BusinessException) e).errorCode())
+				.isEqualTo(ErrorCode.PAYMENT_IN_PROGRESS);
+		assertThat(paymentSessionId()).containsOnlyNulls();
+	}
+
+	/**
+	 * 첫 결제하기가 동시에 여러 번 온 경우 (D-077). 전에는 payment 행을 같이 만들다 유니크 키에 걸린 쪽이 500 이었다.
+	 * 이제 유니크 키에 걸린 쪽은 다시 준비해 같은 행을 쓰고, 먼저 붙은 세션을 다 같이 받는다 (D-099).
+	 * 요청마다 다른 세션을 내주도록 스텁해, 응답이 정말 하나의 세션으로 모이는지 본다.
+	 */
+	@Test
+	@DisplayName("첫_결제하기가_동시에_와도_세션은_하나만_붙고_모두_그_세션을_받는다")
 	void 동시_첫_결제하기() throws Exception {
 		POINT3.stubFor(post(urlPathEqualTo("/payment/v3/session"))
 				.willReturn(json(200, """
-						{"id":"%s","status":"created","amount":99000,
+						{"id":"pymt_sess-{{randomValue type='UUID'}}","status":"created","amount":99000,
 						 "supplyAmount":90000,"vat":9000,"taxFreeAmount":0,"currency":"KRW"}
-						""".formatted(SESSION_ID)).withFixedDelay(500)));
+						""").withTransformers("response-template").withFixedDelay(500)));
 
 		int threads = 6;
 		ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -1630,8 +1655,8 @@ class PaymentFlowTest extends IntegrationTest {
 			Callable<String> pay = () -> {
 				start.await();
 				try {
-					paymentService.pay(buyer(), sessionToken);
-					return "OK";
+					PaySessionResponse res = paymentService.pay(buyer(), sessionToken);
+					return res.sessionId() + "|" + res.orderToken() + "|" + res.amount();
 				} catch (BusinessException e) {
 					return e.errorCode().name();
 				}
@@ -1648,11 +1673,15 @@ class PaymentFlowTest extends IntegrationTest {
 			pool.shutdownNow();
 		}
 
-		// 500(DataIntegrityViolation)이 섞이면 future.get 이 ExecutionException 으로 터진다
-		assertThat(outcomes).containsOnlyOnce("OK");
-		assertThat(outcomes).filteredOn(o -> !o.equals("OK")).containsOnly(ErrorCode.PAYMENT_IN_PROGRESS.name());
+		// 500(DataIntegrityViolation)이 섞이면 future.get 이 ExecutionException 으로 터진다.
+		// 6개 응답이 모두 같아야 한다 — 프론트가 어느 응답으로 결제창을 열어도 같은 세션이다
+		assertThat(new java.util.HashSet<>(outcomes)).hasSize(1);
+		String attached = paymentSessionId().get(0);
+		Integer amount = jdbcTemplate.queryForObject("SELECT amount FROM payment", Integer.class);
+		assertThat(outcomes.get(0)).startsWith(attached + "|ord_").endsWith("|" + amount);
 		assertThat(paymentStatus()).containsExactly("CREATED");
-		assertThat(paymentSessionId()).containsExactly(SESSION_ID);
+		// 세션은 6번 만들어졌어도 붙은 건 하나다
+		POINT3.verify(threads, postRequestedFor(urlPathEqualTo("/payment/v3/session")));
 	}
 
 	@Test

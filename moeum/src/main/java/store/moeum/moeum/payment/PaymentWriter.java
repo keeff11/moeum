@@ -179,15 +179,17 @@ public class PaymentWriter {
 	 * 만료 배치는 새 세션을 물어 홀드를 푼다. 실제 출금은 이전 세션으로 일어났는데도.
 	 * 그래서 CREATED 가 아니면 붙이지 않는다. 방금 만든 point3 세션은 아무도 열지 않아 버려진다.
 	 *
-	 * <b>prepare 이후 다른 요청이 먼저 세션을 붙였어도 막는다 (D-077).</b> 결제하기를 두 번 누르면 두 요청이
-	 * 모두 prepare 를 통과하고 각자 세션을 받아 온다. 둘 다 붙이면 나중 것이 이겨서, 프론트가 먼저 받은
-	 * 응답으로 결제창을 열었다면 승인이 SESSION_MISMATCH 로 거절된다. 먼저 붙인 쪽만 남긴다.
+	 * <b>prepare 이후 다른 요청이 먼저 세션을 붙였으면 그 세션을 돌려준다 (D-077 · D-099).</b> 결제하기를 두 번 누르면
+	 * 두 요청이 모두 prepare 를 통과하고 각자 세션을 받아 온다. 둘 다 붙이면 나중 것이 이겨서, 프론트가 먼저 받은
+	 * 응답으로 결제창을 열었다면 승인이 SESSION_MISMATCH 로 거절된다. 그래서 먼저 붙인 쪽만 남긴다.
+	 * 늦은 쪽에는 409 대신 남은 세션을 그대로 돌려준다 — 두 응답이 같아서 프론트가 응답 순서를 따질 필요가 없다.
+	 * 방금 만든 point3 세션은 아무도 열지 않아 버려진다.
 	 *
-	 * @return 이 묶음에 실제로 저장된 orderToken. 프론트에는 반드시 이 값을 내려준다
+	 * @return 이 묶음에 실제로 붙어 있는 세션과 orderToken. 프론트에는 반드시 이 값을 내려준다
 	 * @throws BusinessException 그 사이 승인이 시작됐거나 끝났으면 {@link ErrorCode#PAYMENT_IN_PROGRESS}
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
-	public String attachSession(Prepared prepared, Point3Session session, String orderToken) {
+	public AttachedSession attachSession(Prepared prepared, Point3Session session, String orderToken) {
 		Payment payment = paymentRepository.findByIdForUpdate(prepared.paymentId())
 				.orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));
 
@@ -197,8 +199,14 @@ public class PaymentWriter {
 			throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
 		}
 		if (!Objects.equals(payment.getSessionId(), prepared.sessionIdAtPrepare())) {
-			log.info("다른 요청이 먼저 세션을 붙였다. 이 세션은 버린다: paymentId={}", payment.getId());
-			throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+			if (payment.getSessionId() == null) {
+				// 그 사이 실패 → 재결제 준비로 세션이 비워졌다. 붙일 다른 요청이 오는 중이라 돌려줄 세션이 없다
+				log.info("다른 요청이 재결제를 준비 중이다. 이 세션은 버린다: paymentId={}", payment.getId());
+				throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+			}
+			log.info("다른 요청이 먼저 세션을 붙였다. 그 세션을 돌려주고 이 세션은 버린다: paymentId={}", payment.getId());
+			return new AttachedSession(payment.getSessionId(), payment.getOrderGroup().getOrderToken(),
+					payment.getAmount());
 		}
 
 		payment.attachSession(session.id(), session.supplyAmount(), session.vat(), session.taxFreeAmount());
@@ -213,7 +221,7 @@ public class PaymentWriter {
 			group.markSecondPending();
 		}
 		// 재결제면 처음 발급한 토큰이 그대로 남는다. 넘겨받은 값을 돌려주면 DB 에 없는 토큰이 나간다
-		return group.getOrderToken();
+		return new AttachedSession(payment.getSessionId(), group.getOrderToken(), payment.getAmount());
 	}
 
 	/**
@@ -808,6 +816,16 @@ public class PaymentWriter {
 	 */
 	public record Prepared(Long paymentId, Long orderGroupId, int amount,
 	                       String productName, String payerId, String sessionIdAtPrepare) {
+	}
+
+	/**
+	 * 결제창을 열 값. 다른 요청이 먼저 붙였으면 그 요청의 세션이다 (D-099).
+	 *
+	 * @param sessionId  이 결제에 실제로 붙어 있는 point3 세션
+	 * @param orderToken 묶음에 저장된 orderToken
+	 * @param amount     payment 행의 금액 (규칙 5)
+	 */
+	public record AttachedSession(String sessionId, String orderToken, int amount) {
 	}
 
 	/**

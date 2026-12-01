@@ -58,6 +58,8 @@ public class PaymentService {
 
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final String ORDER_TOKEN_PREFIX = "ord_";
+	/** 동시 결제하기로 행 만들기가 겹쳤을 때 준비를 몇 번까지 해 보는가 (D-099) */
+	private static final int PREPARE_ATTEMPTS = 3;
 
 	private final PaymentWriter writer;
 	private final Point3Client point3Client;
@@ -85,10 +87,11 @@ public class PaymentService {
 		// 붙이기 바로 앞에서 본다 — 앞 창이 확정할 틈을 세션 생성 시간만큼 줄인다 (D-094)
 		requirePreviousSessionNotCommitted(prepared);
 
-		// 재결제(창을 닫고 다시 누른 경우)면 처음 발급한 토큰이 돌아온다
-		String orderToken = writer.attachSession(prepared, session, newOrderToken());
+		// 재결제(창을 닫고 다시 누른 경우)면 처음 발급한 토큰이 돌아온다.
+		// 동시에 온 다른 요청이 먼저 붙였으면 그 세션이 돌아온다 (D-099)
+		PaymentWriter.AttachedSession attached = writer.attachSession(prepared, session, newOrderToken());
 
-		return new PaySessionResponse(session.id(), orderToken, prepared.amount(),
+		return new PaySessionResponse(attached.sessionId(), attached.orderToken(), attached.amount(),
 				point3Properties.clientId(), prepared.payerId());
 	}
 
@@ -287,9 +290,9 @@ public class PaymentService {
 		Point3Session session = createSession(prepared);
 		requirePreviousSessionNotCommitted(prepared);
 
-		writer.attachSession(prepared, session, orderToken);
+		PaymentWriter.AttachedSession attached = writer.attachSession(prepared, session, orderToken);
 
-		return new PaySessionResponse(session.id(), orderToken, prepared.amount(),
+		return new PaySessionResponse(attached.sessionId(), attached.orderToken(), attached.amount(),
 				point3Properties.clientId(), prepared.payerId());
 	}
 
@@ -300,16 +303,22 @@ public class PaymentService {
 
 	/**
 	 * 결제하기가 동시에 두 번 들어오면 둘 다 "payment 행 없음" 을 보고 만들다가 한쪽이
-	 * {@code uk_payment_group_phase} 에 걸린다 (D-077). 다른 요청이 결제창을 여는 중이라는 뜻이라
-	 * 500 이 아니라 {@link ErrorCode#PAYMENT_IN_PROGRESS} 로 알린다. 이긴 쪽의 세션은 그대로 유효하다.
+	 * {@code uk_payment_group_phase} 에 걸린다 (D-077). 다른 요청이 행을 만들었다는 뜻이라 <b>다시 준비한다</b> (D-099).
+	 * 다시 준비하면 그 행을 찾아 그대로 쓰고, 붙이기 단계에서 먼저 붙은 세션을 같이 받는다.
 	 * 셋 이상이 겹치면 유니크 인덱스 대기가 데드락으로 끝날 수도 있어 잠금 실패도 같이 받는다.
+	 * 정해 둔 횟수 안에 안 되면 500 이 아니라 {@link ErrorCode#PAYMENT_IN_PROGRESS} 로 알린다.
 	 */
 	private static PaymentWriter.Prepared prepare(Supplier<PaymentWriter.Prepared> preparing) {
-		try {
-			return preparing.get();
-		} catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
-			log.info("결제하기가 동시에 들어와 늦은 쪽을 막는다: {}", e.getMostSpecificCause().getMessage());
-			throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+		for (int attempt = 1; ; attempt++) {
+			try {
+				return preparing.get();
+			} catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
+				if (attempt >= PREPARE_ATTEMPTS) {
+					log.info("결제하기가 동시에 들어와 늦은 쪽을 막는다: {}", e.getMostSpecificCause().getMessage());
+					throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+				}
+				log.info("결제하기가 동시에 들어와 다시 준비한다: attempt={}", attempt);
+			}
 		}
 	}
 
