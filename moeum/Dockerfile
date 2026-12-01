@@ -30,7 +30,10 @@ RUN apt-get update \
 ENV TZ=Asia/Seoul
 # t3.small(2GB)에 MySQL · Redis 와 같이 산다. 컨테이너가 메모리를 다 물면 OOM Killer 가 DB 를 친다.
 # 50 일 때 여유가 170MB 였다. Redis(최대 96MB) 몫으로 5%(약 95MB)를 내준다 (D-067)
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=45 -Duser.timezone=Asia/Seoul -Dfile.encoding=UTF-8"
+# GC 는 G1 으로 고정한다. 안 적으면 JVM 이 CPU 2개 이상 · 메모리 1792MB 이상일 때만 G1 을 고르고
+# 그 밖에는 Serial 로 떨어진다. 운영(MemTotal 약 1910MB)은 그 기준을 120MB 차이로 넘고 있었다 —
+# 컨테이너에 메모리 제한을 걸거나 인스턴스를 줄이면 말없이 Serial 이 된다 (12-01 확인: 현재 G1)
+ENV JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=45 -Duser.timezone=Asia/Seoul -Dfile.encoding=UTF-8"
 ENV SPRING_PROFILES_ACTIVE=prod
 
 WORKDIR /app
