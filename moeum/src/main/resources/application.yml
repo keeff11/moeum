@@ -54,6 +54,11 @@ spring:
 server:
   port: 8080
   shutdown: graceful
+  tomcat:
+    # 연결 대기열(listen backlog). 기본 100 이면 1000명이 한꺼번에 몰릴 때 Caddy 가 여는 새 연결이
+    # 대기열을 넘쳐 앱 쪽이 끊고(RST), 사용자는 502 를 받는다 — t3.small 흉내 환경에서 1000명 회차마다 수십~수백 건 (D-100).
+    # 실제 한도는 net.core.somaxconn(최근 커널 기본 4096)과 이 값 중 작은 쪽이다
+    accept-count: 1000
   servlet:
     session:
       timeout: 30m
