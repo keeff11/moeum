@@ -286,11 +286,11 @@ class AlimtalkMessageFactoryTest extends IntegrationTest {
 
 		// 인증한 구매자가 생겨도 테스트 기간에는 한 통도 구매자에게 가면 안 된다
 		String to = new TransactionTemplate(transactionManager).execute(status ->
-				overriding("010-9073-6864")
+				overriding("010-0000-1111")
 						.create(outbox(group, OutboxEventType.ORDER_PAID, 20000, LocalDateTime.now()))
 						.orElseThrow().to());
 
-		assertThat(to).isEqualTo("01090736864");
+		assertThat(to).isEqualTo("01000001111");
 	}
 
 	// ---------------------------------------------------------------- 갈림길
@@ -347,11 +347,11 @@ class AlimtalkMessageFactoryTest extends IntegrationTest {
 		// 직접 만든 팩토리는 빈이 아니라 @Transactional 프록시를 타지 않는다 —
 		// 이 클래스를 따로 뺀 이유 그대로라, 여기서는 트랜잭션을 손으로 연다
 		String to = new TransactionTemplate(transactionManager).execute(status ->
-				overriding("010-9073-6864")
+				overriding("010-0000-1111")
 						.create(outbox(group, OutboxEventType.ORDER_PAID, 20000, LocalDateTime.now()))
 						.orElseThrow().to());
 
-		assertThat(to).isEqualTo("01090736864");
+		assertThat(to).isEqualTo("01000001111");
 	}
 
 	@Test

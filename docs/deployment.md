@@ -544,7 +544,7 @@ aws ssm start-session --target "$INSTANCE_ID" --region ap-northeast-2
 | `@` | A | 6번의 EIP |
 | `www` | A | 6번의 EIP |
 
-기존 값 `52.78.173.129` 는 예전에 쓰던 ALB 의 IP 다.
+기존 값은 예전에 쓰던 ALB 의 IP 다.
 **ALB 는 IP 가 바뀌는 자원이라 A 레코드에 박으면 안 된다.** 지금 그 IP 는 남의 로드밸런서를 가리키고 있다.
 EIP 는 해제하기 전까지 고정이므로 A 레코드로 박아도 된다.
 

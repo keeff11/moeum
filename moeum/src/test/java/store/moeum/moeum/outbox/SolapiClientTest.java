@@ -245,7 +245,7 @@ class SolapiClientTest {
 		// 인증번호는 그 번호의 주인이 받아야 뜻이 있다. 테스트 번호로 돌리면 아무도 인증을 못 한다
 		SolapiClient withTestRecipient = new SolapiClient(new SolapiProperties(
 				server.baseUrl(), API_KEY, API_SECRET, PF_ID, "0212345678",
-				"https://www.moeum.store", "010-9073-6864", Map.of(), 2000, 10000));
+				"https://www.moeum.store", "010-0000-1111", Map.of(), 2000, 10000));
 		server.stubFor(WireMock.post(urlPathEqualTo(SEND_PATH))
 				.willReturn(json(200, "{\"failedMessageList\":[]}")));
 
